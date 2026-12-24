@@ -1,5 +1,4 @@
 import 'dotenv/config';
-import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -46,42 +45,101 @@ function isValidImageDataUrl(val: unknown): val is string {
 
 const TEMPLATES_DIR = path.resolve(__dirname, 'data', 'templates');
 const TEMPLATES_INDEX_FILE = path.join(TEMPLATES_DIR, 'index.json');
-const FEEDBACK_DIR = path.resolve(__dirname, 'data');
-const FEEDBACK_FILE = path.join(FEEDBACK_DIR, 'feedback.json');
-const MAX_TEMPLATE_BYTES = 8_000_000;
-const MAX_TEMPLATES_PER_OWNER = 40;
-const MAX_FEEDBACK_ENTRIES = 200;
+const FIREBASE_CONFIG_FILE = path.resolve(__dirname, 'firebase-applet-config.json');
 
-interface StoredFeedbackEntry {
-  id: string;
-  name: string;
-  rating: number;
-  message: string;
-  mode: 'solo' | 'duo' | 'templates';
-  createdAt: string;
+interface FirebaseProjectIds {
+  projectId: string;
+  firestoreDatabaseId: string;
 }
 
-function readFeedbackEntries(): StoredFeedbackEntry[] {
-  if (!fs.existsSync(FEEDBACK_DIR)) {
-    fs.mkdirSync(FEEDBACK_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(FEEDBACK_FILE)) return [];
+function loadFirebaseProjectIds(): FirebaseProjectIds | null {
   try {
-    const raw = fs.readFileSync(FEEDBACK_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const raw = fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const projectId = typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+    const firestoreDatabaseId =
+      typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()
+        ? parsed.firestoreDatabaseId.trim()
+        : '(default)';
+    if (!projectId) return null;
+    return { projectId, firestoreDatabaseId };
   } catch {
-    return [];
+    return null;
   }
 }
 
-function writeFeedbackEntries(entries: StoredFeedbackEntry[]): void {
-  if (!fs.existsSync(FEEDBACK_DIR)) {
-    fs.mkdirSync(FEEDBACK_DIR, { recursive: true });
+const FIREBASE_IDS = loadFirebaseProjectIds();
+
+// Verify the caller holds a valid Firebase ID token that satisfies the Firestore isAdmin() rule
+async function verifyAdminBearerToken(req: express.Request): Promise<{ ok: boolean; status: number; error?: string }> {
+  if (!FIREBASE_IDS) {
+    return { ok: false, status: 503, error: 'Authentication service is not configured.' };
   }
-  const tmpFile = `${FEEDBACK_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(entries, null, 2), 'utf8');
-  fs.renameSync(tmpFile, FEEDBACK_FILE);
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error: 'Sign in with the admin Google account to analyze templates.' };
+  }
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096 || !/^[A-Za-z0-9._-]+$/.test(idToken)) {
+    return { ok: false, status: 401, error: 'Invalid authentication token.' };
+  }
+
+  const checkUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    FIREBASE_IDS.projectId
+  )}/databases/${encodeURIComponent(FIREBASE_IDS.firestoreDatabaseId)}/documents/admins?pageSize=1`;
+
+  try {
+    const resp = await fetch(checkUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (resp.ok) return { ok: true, status: 200 };
+    if (resp.status === 401) {
+      return { ok: false, status: 401, error: 'Your session expired. Sign in again to continue.' };
+    }
+    return { ok: false, status: 403, error: 'Only the site admin can use template analysis.' };
+  } catch {
+    return { ok: false, status: 503, error: 'Unable to verify permissions right now. Please try again.' };
+  }
+}
+
+// Lightweight per-key sliding window rate limiter for the vision API route
+const ANALYZE_WINDOW_MS = 5 * 60 * 1000;
+const ANALYZE_MAX_REQUESTS = 15;
+const analyzeBuckets = new Map<string, number[]>();
+
+function isRateLimited(key: string): boolean {
+  const now = Date.now();
+  const hits = (analyzeBuckets.get(key) ?? []).filter((ts) => now - ts < ANALYZE_WINDOW_MS);
+  if (hits.length >= ANALYZE_MAX_REQUESTS) {
+    analyzeBuckets.set(key, hits);
+    return true;
+  }
+  hits.push(now);
+  analyzeBuckets.set(key, hits);
+  return false;
+}
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true; // Same-origin / non-browser clients without Origin header
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1') return true;
+    const configuredUrl = process.env.APP_URL;
+    if (configuredUrl) {
+      try {
+        if (new URL(configuredUrl).origin === parsed.origin) return true;
+      } catch {
+        // Ignore malformed APP_URL
+      }
+    }
+    if (host.endsWith('.run.app') && parsed.protocol === 'https:') return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 interface StoredTemplateSlot {
@@ -133,31 +191,6 @@ function sanitizeTemplateId(raw: unknown): string {
     .slice(0, 48);
 }
 
-function sanitizeSlots(raw: unknown): StoredTemplateSlot[] {
-  if (!Array.isArray(raw)) return [];
-  const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
-  return raw.slice(0, 12).map((item, idx) => {
-    const s = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-    const mode = s.mode === 'left' || s.mode === 'right' ? s.mode : 'duo';
-    const x = clamp(Number(s.x) || 0, 0, 0.98);
-    const y = clamp(Number(s.y) || 0, 0, 0.98);
-    const w = clamp(Number(s.w) || 0.4, 0.04, 1 - x);
-    const h = clamp(Number(s.h) || 0.25, 0.04, 1 - y);
-    return {
-      id: typeof s.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 32) : `slot-${idx + 1}`,
-      x: Number(x.toFixed(5)),
-      y: Number(y.toFixed(5)),
-      w: Number(w.toFixed(5)),
-      h: Number(h.toFixed(5)),
-      radius: clamp(Math.round(Number(s.radius) || 0), 0, 80),
-      rotation: clamp(Number(s.rotation) || 0, -45, 45),
-      mode,
-      zIndex: clamp(Math.round(Number(s.zIndex) || 0), 0, 10),
-      borderPad: Number(clamp(Number(s.borderPad) || 0, 0, 0.45).toFixed(3)),
-    };
-  });
-}
-
 function readTemplatesIndex(): StoredTemplateRecord[] {
   ensureTemplatesDir();
   if (!fs.existsSync(TEMPLATES_INDEX_FILE)) return [];
@@ -168,27 +201,6 @@ function readTemplatesIndex(): StoredTemplateRecord[] {
   } catch {
     return [];
   }
-}
-
-function writeTemplatesIndex(records: StoredTemplateRecord[]): void {
-  ensureTemplatesDir();
-  const tmpFile = `${TEMPLATES_INDEX_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(records, null, 2), 'utf8');
-  fs.renameSync(tmpFile, TEMPLATES_INDEX_FILE);
-}
-
-function parseTemplateDataUrl(
-  val: unknown
-): { buffer: Buffer; ext: 'png' | 'jpg' | 'webp' } | null {
-  if (typeof val !== 'string') return null;
-  const match = val.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/);
-  if (!match) return null;
-  const mimeSubtype = match[1].toLowerCase();
-  const ext: 'png' | 'jpg' | 'webp' =
-    mimeSubtype === 'png' ? 'png' : mimeSubtype === 'webp' ? 'webp' : 'jpg';
-  const buffer = Buffer.from(match[2], 'base64');
-  if (buffer.length === 0 || buffer.length > MAX_TEMPLATE_BYTES) return null;
-  return { buffer, ext };
 }
 
 function toPublicTemplate(rec: StoredTemplateRecord) {
@@ -222,14 +234,26 @@ function resolveTemplateImagePath(ownerId: string, templateId: string, ext: stri
 async function startServer() {
   ensureTemplatesDir();
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '14mb' }));
   const httpServer = http.createServer(app);
 
   const io = new Server(httpServer, {
     maxHttpBufferSize: 6_000_000,
     cors: {
-      origin: true,
-      credentials: true,
+      origin: (origin, callback) => {
+        if (isAllowedOrigin(origin)) {
+          callback(null, true);
+        } else {
+          callback(new Error('Origin not allowed'));
+        }
+      },
     },
   });
 
@@ -290,10 +314,26 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // AI vision inspection of uploaded template outer bounds and photo placement windows
+  // Admin-only AI vision inspection of uploaded template outer bounds and photo placement windows
   app.post('/api/templates/analyze', async (req, res) => {
+    const authCheck = await verifyAdminBearerToken(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
+    const rateKey = req.ip || 'unknown';
+    if (isRateLimited(rateKey)) {
+      res.status(429).json({ error: 'Too many analysis requests. Please wait a few minutes and try again.' });
+      return;
+    }
+
     const imageDataUrl = req.body?.imageDataUrl;
-    if (typeof imageDataUrl !== 'string' || imageDataUrl.length > 12_000_000) {
+    if (
+      typeof imageDataUrl !== 'string' ||
+      imageDataUrl.length > 12_000_000 ||
+      !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(imageDataUrl)
+    ) {
       res.status(400).json({ error: 'Upload a valid PNG, JPEG, or WebP image (max 8 MB).' });
       return;
     }
@@ -303,7 +343,7 @@ async function startServer() {
       const analysis = await analyzeTemplateWithGemini(imageDataUrl, hasTransparency);
       res.json(analysis);
     } catch (err) {
-      console.error('Template vision analysis error:', err);
+      console.error('Template vision analysis error:', err instanceof Error ? err.message : 'Unknown error');
       const message =
         err instanceof Error
           ? err.message
@@ -360,210 +400,8 @@ async function startServer() {
     }
   });
 
-  // Upload & save a new converted custom template
-  app.post('/api/templates', (req, res) => {
-    const ownerId = sanitizeOwnerId(req.body?.ownerId);
-    if (!ownerId || ownerId.length < 2) {
-      res.status(400).json({ error: 'Enter a Template ID (at least 2 letters or numbers).' });
-      return;
-    }
-    const name = String(req.body?.name ?? '').trim().slice(0, 48) || 'Custom Template';
-    const parsedImage = parseTemplateDataUrl(req.body?.imageDataUrl);
-    if (!parsedImage) {
-      res.status(400).json({ error: 'Upload a valid PNG, JPEG, or WebP image (max 8 MB).' });
-      return;
-    }
-    const slots = sanitizeSlots(req.body?.slots);
-    if (slots.length === 0) {
-      res.status(400).json({ error: 'Add at least one photo slot before saving.' });
-      return;
-    }
-    const width = Math.max(100, Math.min(8000, Math.round(Number(req.body?.width) || 1200)));
-    const height = Math.max(100, Math.min(8000, Math.round(Number(req.body?.height) || 1800)));
-    const layerMode: 'overlay' | 'background' =
-      req.body?.layerMode === 'overlay' ? 'overlay' : 'background';
-    const hasTransparency = Boolean(req.body?.hasTransparency);
-
-    const records = readTemplatesIndex();
-    const ownerCount = records.filter((r) => r.ownerId === ownerId).length;
-    if (ownerCount >= MAX_TEMPLATES_PER_OWNER) {
-      res.status(400).json({
-        error: `This Template ID already has ${MAX_TEMPLATES_PER_OWNER} saved templates. Delete one first.`,
-      });
-      return;
-    }
-
-    const templateId = `tpl-${crypto.randomBytes(5).toString('hex')}`;
-    const now = new Date().toISOString();
-    const ownerDir = path.resolve(TEMPLATES_DIR, ownerId);
-    if (!ownerDir.startsWith(TEMPLATES_DIR + path.sep)) {
-      res.status(400).json({ error: 'Invalid Template ID.' });
-      return;
-    }
-    fs.mkdirSync(ownerDir, { recursive: true });
-    const filePath = resolveTemplateImagePath(ownerId, templateId, parsedImage.ext);
-    fs.writeFileSync(filePath, parsedImage.buffer);
-
-    const record: StoredTemplateRecord = {
-      id: templateId,
-      ownerId,
-      name,
-      ext: parsedImage.ext,
-      width,
-      height,
-      layerMode,
-      hasTransparency,
-      slots,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    records.push(record);
-    writeTemplatesIndex(records);
-    res.status(201).json({ template: toPublicTemplate(record) });
-  });
-
-  // Update metadata / slot layout / optional updated cutout image
-  app.patch('/api/templates/:ownerId/:templateId', (req, res) => {
-    const ownerId = sanitizeOwnerId(req.params.ownerId);
-    const templateId = sanitizeTemplateId(req.params.templateId);
-    if (!ownerId || !templateId) {
-      res.status(400).json({ error: 'Invalid template identifier.' });
-      return;
-    }
-
-    const records = readTemplatesIndex();
-    const idx = records.findIndex((r) => r.ownerId === ownerId && r.id === templateId);
-    if (idx === -1) {
-      res.status(404).json({ error: 'Template not found for this ID.' });
-      return;
-    }
-
-    const current = records[idx];
-    const nextName =
-      typeof req.body?.name === 'string' && req.body.name.trim()
-        ? req.body.name.trim().slice(0, 48)
-        : current.name;
-    const nextSlots = req.body?.slots ? sanitizeSlots(req.body.slots) : current.slots;
-    if (nextSlots.length === 0) {
-      res.status(400).json({ error: 'A template must keep at least one photo slot.' });
-      return;
-    }
-    const nextLayerMode: 'overlay' | 'background' =
-      req.body?.layerMode === 'overlay' || req.body?.layerMode === 'background'
-        ? req.body.layerMode
-        : current.layerMode;
-    let nextExt = current.ext;
-    let nextTransparency =
-      typeof req.body?.hasTransparency === 'boolean'
-        ? req.body.hasTransparency
-        : current.hasTransparency;
-
-    if (req.body?.imageDataUrl) {
-      const parsedImage = parseTemplateDataUrl(req.body.imageDataUrl);
-      if (!parsedImage) {
-        res.status(400).json({ error: 'Updated image must be PNG, JPEG, or WebP (max 8 MB).' });
-        return;
-      }
-      const oldPath = resolveTemplateImagePath(ownerId, templateId, current.ext);
-      const newPath = resolveTemplateImagePath(ownerId, templateId, parsedImage.ext);
-      fs.writeFileSync(newPath, parsedImage.buffer);
-      if (oldPath !== newPath && fs.existsSync(oldPath)) {
-        fs.unlinkSync(oldPath);
-      }
-      nextExt = parsedImage.ext;
-    }
-
-    const updated: StoredTemplateRecord = {
-      ...current,
-      name: nextName,
-      ext: nextExt,
-      layerMode: nextLayerMode,
-      hasTransparency: nextTransparency,
-      slots: nextSlots,
-      updatedAt: new Date().toISOString(),
-    };
-    records[idx] = updated;
-    writeTemplatesIndex(records);
-    res.json({ template: toPublicTemplate(updated) });
-  });
-
-  // Delete a custom template
-  app.delete('/api/templates/:ownerId/:templateId', (req, res) => {
-    const ownerId = sanitizeOwnerId(req.params.ownerId);
-    const templateId = sanitizeTemplateId(req.params.templateId);
-    if (!ownerId || !templateId) {
-      res.status(400).json({ error: 'Invalid template identifier.' });
-      return;
-    }
-
-    const records = readTemplatesIndex();
-    const target = records.find((r) => r.ownerId === ownerId && r.id === templateId);
-    if (!target) {
-      res.status(404).json({ error: 'Template not found.' });
-      return;
-    }
-
-    try {
-      const filePath = resolveTemplateImagePath(ownerId, templateId, target.ext);
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    } catch {
-      // Proceed removing metadata even if file already missing
-    }
-
-    writeTemplatesIndex(records.filter((r) => !(r.ownerId === ownerId && r.id === templateId)));
-    res.json({ ok: true });
-  });
-
-  // List persisted user feedback entries (newest first)
-  app.get('/api/feedback', (_req, res) => {
-    const entries = readFeedbackEntries().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    res.json({ feedback: entries });
-  });
-
-  // Save a new user feedback submission
-  app.post('/api/feedback', (req, res) => {
-    const name = String(req.body?.name ?? '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 40);
-    const message = String(req.body?.message ?? '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 280);
-    const rawRating = Number(req.body?.rating);
-    const rating = Number.isFinite(rawRating) ? Math.round(rawRating) : 0;
-    const rawMode = String(req.body?.mode ?? '').trim().toLowerCase();
-    const mode: 'solo' | 'duo' | 'templates' =
-      rawMode === 'solo' ? 'solo' : rawMode === 'templates' ? 'templates' : 'duo';
-
-    if (name.length < 2) {
-      res.status(400).json({ error: 'Enter your name (at least 2 characters).' });
-      return;
-    }
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-      res.status(400).json({ error: 'Select a star rating from 1 to 5.' });
-      return;
-    }
-    if (message.length < 4) {
-      res.status(400).json({ error: 'Write a short note (at least 4 characters).' });
-      return;
-    }
-
-    const entry: StoredFeedbackEntry = {
-      id: `fb-${crypto.randomBytes(6).toString('hex')}`,
-      name,
-      rating,
-      message,
-      mode,
-      createdAt: new Date().toISOString(),
-    };
-
-    const existing = readFeedbackEntries();
-    const next = [entry, ...existing].slice(0, MAX_FEEDBACK_ENTRIES);
-    writeFeedbackEntries(next);
-    res.status(201).json({ entry });
-  });
+  // Legacy local-disk write/feedback endpoints were retired when templates and feedback moved to Firestore.
+  // Read-only GET /api/templates and image routes remain only for one-click admin migration of pre-cloud templates.
 
   io.on('connection', (socket) => {
     let currentRoomId: string | null = null;

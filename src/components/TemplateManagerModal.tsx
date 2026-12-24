@@ -915,7 +915,7 @@ export function TemplateManagerModal({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleApplyOwnerId();
                 }}
-                placeholder="e.g. raghav"
+                placeholder="e.g. studio"
                 title="Enter a personal ID to save and reload your templates"
                 className="font-mono-num h-9 w-[132px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[13px] text-[var(--ink)] focus:border-[var(--ink)] focus:outline-none"
               />

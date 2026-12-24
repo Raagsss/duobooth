@@ -1,3 +1,4 @@
+import { auth } from '../lib/firebase';
 import type { CustomTemplateSlot, TemplateLayerMode } from '../types/booth';
 
 export type DetectionMethod =
@@ -725,9 +726,17 @@ async function analyzeWithVisionApi(
   slots: CustomTemplateSlot[];
   note: string;
 }> {
+  const idToken = await auth.currentUser?.getIdToken();
+  if (!idToken) {
+    throw new Error('Sign in with the admin Google account to analyze templates.');
+  }
+
   const res = await fetch('/api/templates/analyze', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
     body: JSON.stringify({ imageDataUrl, hasTransparency }),
   });
 

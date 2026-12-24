@@ -21,10 +21,13 @@ interface AuthContextValue {
   user: User | null;
   authReady: boolean;
   isAdmin: boolean;
+  adminChecking: boolean;
+  adminError: string | null;
   authBusy: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<User | null>;
   signOutUser: () => Promise<void>;
+  recheckAdmin: () => Promise<void>;
   clearAuthError: () => void;
 }
 
@@ -45,27 +48,128 @@ function getUnauthorizedDomainMessage(): string {
   return `Sign-in is not yet allowed for ${target}. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
 }
 
+function getErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return '';
+}
+
+async function verifyAdminAccess(
+  targetUser: User
+): Promise<{ isAdmin: boolean; error: string | null }> {
+  if (!targetUser.emailVerified) {
+    return {
+      isAdmin: false,
+      error: 'Your Google email address is not verified yet.',
+    };
+  }
+
+  try {
+    // Ensure the ID token is attached before running Firestore admin checks
+    await targetUser.getIdToken(false);
+  } catch (err) {
+    const code = getErrorCode(err);
+    return {
+      isAdmin: false,
+      error: `Could not verify your sign-in token${code ? ` (${code})` : ''}. Try signing out and back in.`,
+    };
+  }
+
+  try {
+    const snap = await getDoc(doc(db, 'admins', targetUser.uid));
+    if (snap.exists()) {
+      return { isAdmin: true, error: null };
+    }
+  } catch {
+    // Continue to the admins collection rule check below
+  }
+
+  // Only the verified admin passes the admins collection list rule (zero email exposure in client bundle)
+  try {
+    await getDocs(query(collection(db, 'admins'), limit(1)));
+    return { isAdmin: true, error: null };
+  } catch (firstErr) {
+    const firstCode = getErrorCode(firstErr);
+
+    // Retry once with a forced fresh ID token in case claims/email_verified propagated right after login
+    if (firstCode === 'permission-denied') {
+      try {
+        await targetUser.getIdToken(true);
+        await getDocs(query(collection(db, 'admins'), limit(1)));
+        return { isAdmin: true, error: null };
+      } catch (retryErr) {
+        const retryCode = getErrorCode(retryErr);
+        if (retryCode === 'permission-denied') {
+          return { isAdmin: false, error: null };
+        }
+        return {
+          isAdmin: false,
+          error: `Could not confirm admin access (${retryCode || 'unknown'}). Check your connection and retry.`,
+        };
+      }
+    }
+
+    if (firstCode === 'unavailable' || firstCode === 'deadline-exceeded') {
+      return {
+        isAdmin: false,
+        error: `Cloud database is temporarily unreachable (${firstCode}). Click Retry to check admin access.`,
+      };
+    }
+
+    if (firstCode === 'resource-exhausted') {
+      return {
+        isAdmin: false,
+        error: 'Cloud database daily quota reached. Try again later.',
+      };
+    }
+
+    return {
+      isAdmin: false,
+      error: `Could not verify admin access (${firstCode || 'error'}). Click Retry.`,
+    };
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminChecking, setAdminChecking] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const runAdminCheck = useCallback(async (targetUser: User | null) => {
+    if (!targetUser) {
+      setIsAdmin(false);
+      setAdminError(null);
+      setAdminChecking(false);
+      return;
+    }
+
+    setAdminChecking(true);
+    setAdminError(null);
+    const result = await verifyAdminAccess(targetUser);
+    setIsAdmin(result.isAdmin);
+    setAdminError(result.error);
+    setAdminChecking(false);
+  }, []);
+
   useEffect(() => {
+    let active = true;
+
     // Finish any Google redirect sign-in that ran as a popup-blocker fallback
     void getRedirectResult(auth)
-      .then((res) => {
-        if (res?.user) {
-          setUser(res.user);
-          setAuthError(null);
-          if (!res.user.emailVerified) {
-            setAuthError('Your Google email address needs to be verified before signing in.');
-          }
-        }
+      .then(async (res) => {
+        if (!active || !res?.user) return;
+        setUser(res.user);
+        setAuthError(null);
+        await runAdminCheck(res.user);
       })
       .catch((err) => {
-        const code = (err as { code?: string })?.code ?? '';
+        if (!active) return;
+        const code = getErrorCode(err);
         if (code === 'auth/unauthorized-domain') {
           setAuthError(getUnauthorizedDomainMessage());
         } else if (code && code !== 'auth/null-user') {
@@ -74,50 +178,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (!active) return;
       setUser(nextUser);
-
-      if (!nextUser || !nextUser.emailVerified) {
-        setIsAdmin(false);
-        setAuthReady(true);
-        return;
-      }
-
-      try {
-        let foundAdminDoc = false;
-        try {
-          const snap = await getDoc(doc(db, 'admins', nextUser.uid));
-          foundAdminDoc = snap.exists();
-        } catch {
-          foundAdminDoc = false;
-        }
-        if (foundAdminDoc) {
-          setIsAdmin(true);
-          return;
-        }
-        // Only the verified admin passes the admins collection list rule (zero email exposure in client bundle)
-        await getDocs(query(collection(db, 'admins'), limit(1)));
-        setIsAdmin(true);
-      } catch {
-        setIsAdmin(false);
-      } finally {
-        setAuthReady(true);
-      }
+      await runAdminCheck(nextUser);
+      if (active) setAuthReady(true);
     });
 
-    return unsubscribe;
-  }, []);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [runAdminCheck]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      setUser(cred.user);
+      await runAdminCheck(cred.user);
+      setAuthReady(true);
       if (!cred.user.emailVerified) {
         setAuthError('Your Google email address needs to be verified before signing in.');
       }
       return cred.user;
     } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
+      const code = getErrorCode(err);
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return null;
       }
@@ -130,7 +216,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             await signInWithRedirect(auth, googleProvider);
             return null;
           } catch (redirectErr) {
-            const redirectCode = (redirectErr as { code?: string })?.code ?? '';
+            const redirectCode = getErrorCode(redirectErr);
             if (redirectCode === 'auth/unauthorized-domain') {
               setAuthError(getUnauthorizedDomainMessage());
             } else {
@@ -158,19 +244,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setAuthBusy(false);
     }
-  }, []);
+  }, [runAdminCheck]);
 
   const signOutUser = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
+    setAdminError(null);
     try {
       await signOut(auth);
+      setUser(null);
+      setIsAdmin(false);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Sign-out failed.');
     } finally {
       setAuthBusy(false);
     }
   }, []);
+
+  const recheckAdmin = useCallback(async () => {
+    await runAdminCheck(auth.currentUser);
+  }, [runAdminCheck]);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
@@ -180,10 +273,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         authReady,
         isAdmin,
+        adminChecking,
+        adminError,
         authBusy,
         authError,
         signInWithGoogle,
         signOutUser,
+        recheckAdmin,
         clearAuthError,
       }}
     >

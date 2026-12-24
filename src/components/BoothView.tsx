@@ -13,11 +13,18 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { CustomTemplate, StudioOptions } from '../types/booth';
+import {
+  getAudienceLabel,
+  getTemplateAudience,
+  isTemplateCompatible,
+  type CustomTemplate,
+  type StudioOptions,
+} from '../types/booth';
 
 interface BoothViewProps {
   roomId: string;
   isSolo: boolean;
+  isAdmin: boolean;
   inviteUrl: string;
   localOnLeft: boolean;
   localStream: MediaStream | null;
@@ -53,6 +60,7 @@ interface BoothViewProps {
 export function BoothView({
   roomId,
   isSolo,
+  isAdmin,
   inviteUrl,
   localOnLeft,
   localStream,
@@ -89,6 +97,8 @@ export function BoothView({
 
   const leftStream = isSolo ? localStream : localOnLeft ? localStream : remoteStream;
   const rightStream = localOnLeft ? remoteStream : localStream;
+
+  const compatibleTemplates = customTemplates.filter((tpl) => isTemplateCompatible(tpl, isSolo));
 
   const canShoot = (isSolo || partnerConnected) && Boolean(localStream) && !shooting && !developing;
 
@@ -458,20 +468,22 @@ export function BoothView({
             <span className="mx-2" aria-hidden="true">·</span>
             <span>Automatically sets {totalShots} {totalShots === 1 ? 'photo' : 'photos'}</span>
           </p>
-          <button
-            type="button"
-            disabled={shooting || developing}
-            onClick={onOpenTemplateManager}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--ink)] px-3.5 text-[12px] font-medium text-white shadow-[0_1px_4px_rgba(17,17,16,0.14)] transition-opacity duration-150 hover:opacity-88 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>Upload template ({ownerId})</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              disabled={shooting || developing}
+              onClick={onOpenTemplateManager}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--ink)] px-3.5 text-[12px] font-medium text-white shadow-[0_1px_4px_rgba(17,17,16,0.14)] transition-opacity duration-150 hover:opacity-88 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Upload className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>Upload template ({ownerId})</span>
+            </button>
+          )}
         </div>
 
-        {customTemplates.length > 0 ? (
+        {compatibleTemplates.length > 0 ? (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
-            {customTemplates.map((tpl) => {
+            {compatibleTemplates.map((tpl) => {
               const active =
                 studioOptions.layout === 'custom' && studioOptions.customTemplateId === tpl.id;
               return (
@@ -496,7 +508,8 @@ export function BoothView({
                   <div className="w-full min-w-0">
                     <p className="truncate text-[12px] font-medium text-[var(--ink)]">{tpl.name}</p>
                     <p className="font-mono-num text-[11px] text-[var(--muted)]">
-                      {tpl.slots.length} {tpl.slots.length === 1 ? 'cut' : 'cuts'}
+                      {getAudienceLabel(getTemplateAudience(tpl))} · {tpl.slots.length}{' '}
+                      {tpl.slots.length === 1 ? 'cut' : 'cuts'}
                     </p>
                   </div>
                 </button>
@@ -504,15 +517,26 @@ export function BoothView({
             })}
           </div>
         ) : (
-          <button
-            type="button"
-            disabled={shooting || developing}
-            onClick={onOpenTemplateManager}
-            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] border border-dashed border-[var(--ink)]/35 bg-[var(--surface)] px-4 py-5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--surface-muted)] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <Upload className="h-4 w-4" strokeWidth={1.9} />
-            <span>No templates yet — upload a PNG, JPEG, or WebP frame</span>
-          </button>
+          <div className="flex w-full items-center justify-center rounded-[12px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-4 py-5 text-[13px] text-[var(--muted)]">
+            {isAdmin ? (
+              <button
+                type="button"
+                disabled={shooting || developing}
+                onClick={onOpenTemplateManager}
+                className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--ink)] hover:underline underline-offset-4 disabled:opacity-45"
+              >
+                <Upload className="h-4 w-4" strokeWidth={1.9} />
+                <span>
+                  No {isSolo ? 'solo' : 'duo'} templates yet — upload a PNG, JPEG, or WebP frame
+                </span>
+              </button>
+            ) : (
+              <span>
+                No {isSolo ? 'solo' : 'duo'} custom templates published yet — shooting with Standard
+                Strip.
+              </span>
+            )}
+          </div>
         )}
       </div>
     </main>

@@ -5,12 +5,16 @@ import { Header } from './components/Header';
 import { LandingView } from './components/LandingView';
 import { StudioView } from './components/StudioView';
 import { TemplateManagerModal } from './components/TemplateManagerModal';
+import { useAuth } from './context/AuthContext';
+import { fetchCloudTemplates } from './lib/templateCloud';
 import {
   DEFAULT_STUDIO_OPTIONS,
   TOTAL_SHOTS,
   extractRoomCode,
   generateRoomCode,
   getRequiredShotCount,
+  getTemplateAudience,
+  isTemplateCompatible,
   type CustomTemplate,
   type PeerRole,
   type StudioOptions,
@@ -33,6 +37,7 @@ interface SignalPayload {
 }
 
 export default function App() {
+  const { isAdmin } = useAuth();
   const [view, setView] = useState<ViewMode>('landing');
   const [roomId, setRoomId] = useState<string | null>(null);
   const [isSolo, setIsSolo] = useState(false);
@@ -81,6 +86,8 @@ export default function App() {
   const roomIdRef = useRef<string | null>(null);
   const studioOptionsRef = useRef<StudioOptions>(studioOptions);
   const customTemplatesRef = useRef<CustomTemplate[]>(customTemplates);
+  const isSoloRef = useRef(isSolo);
+  const viewRef = useRef<ViewMode>(view);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const soloTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const soloActiveRef = useRef(false);
@@ -92,6 +99,14 @@ export default function App() {
   useEffect(() => {
     customTemplatesRef.current = customTemplates;
   }, [customTemplates]);
+
+  useEffect(() => {
+    isSoloRef.current = isSolo;
+  }, [isSolo]);
+
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -270,12 +285,49 @@ export default function App() {
         setRoomError('Enter a valid room code or invite link.');
         return;
       }
+
+      // Ensure the selected custom template is compatible with Duo mode
+      const currentOpts = studioOptionsRef.current;
+      if (currentOpts.layout === 'custom' && currentOpts.customTemplateId) {
+        const selectedTpl = customTemplatesRef.current.find((t) => t.id === currentOpts.customTemplateId);
+        if (selectedTpl && !isTemplateCompatible(selectedTpl, false)) {
+          const fallbackTpl = customTemplatesRef.current.find((t) => isTemplateCompatible(t, false)) ?? null;
+          if (fallbackTpl) {
+            const nextOpts: StudioOptions = {
+              ...currentOpts,
+              layout: 'custom',
+              customTemplateId: fallbackTpl.id,
+            };
+            studioOptionsRef.current = nextOpts;
+            setStudioOptions(nextOpts);
+            const shots = Math.max(1, Math.min(12, fallbackTpl.slots.length || TOTAL_SHOTS));
+            expectedShotsRef.current = shots;
+            setSyncedTotalShots(shots);
+            setSyncedTemplateLabel(fallbackTpl.name);
+          } else {
+            const nextOpts: StudioOptions = {
+              ...currentOpts,
+              layout: 'strip',
+              customTemplateId: null,
+            };
+            studioOptionsRef.current = nextOpts;
+            setStudioOptions(nextOpts);
+            const shots = getRequiredShotCount(nextOpts, null);
+            expectedShotsRef.current = shots;
+            setSyncedTotalShots(shots);
+            setSyncedTemplateLabel('Standard Strip');
+          }
+        }
+      }
+
       setRoomError(null);
       resetShootState();
+      isSoloRef.current = false;
       setIsSolo(false);
       setRoomId(cleanCode);
       roomIdRef.current = cleanCode;
       updateUrlRoom(cleanCode);
+      viewRef.current = 'booth';
       setView('booth');
 
       // Start camera (non-blocking if denied so user still sees waiting room & retry button)
@@ -537,19 +589,34 @@ export default function App() {
       updateUrlRoom(null);
 
       const currentOpts = studioOptionsRef.current;
-      const targetTpl =
-        overrideTpl ??
-        (currentOpts.layout === 'custom' && currentOpts.customTemplateId
-          ? customTemplatesRef.current.find((t) => t.id === currentOpts.customTemplateId) ?? null
-          : null);
+      let targetTpl: CustomTemplate | null = overrideTpl ?? null;
+
+      if (!targetTpl && currentOpts.layout === 'custom' && currentOpts.customTemplateId) {
+        const currentTpl =
+          customTemplatesRef.current.find((t) => t.id === currentOpts.customTemplateId) ?? null;
+        if (currentTpl && isTemplateCompatible(currentTpl, true)) {
+          targetTpl = currentTpl;
+        } else if (currentTpl) {
+          // Current template is Duo-only; pick first compatible Solo/Both template or Standard Strip
+          targetTpl = customTemplatesRef.current.find((t) => isTemplateCompatible(t, true)) ?? null;
+          const nextOpts: StudioOptions = targetTpl
+            ? { ...currentOpts, layout: 'custom', customTemplateId: targetTpl.id }
+            : { ...currentOpts, layout: 'strip', customTemplateId: null };
+          studioOptionsRef.current = nextOpts;
+          setStudioOptions(nextOpts);
+        }
+      }
+
       const nextShots = targetTpl
         ? Math.max(1, Math.min(12, targetTpl.slots.length || TOTAL_SHOTS))
-        : getRequiredShotCount(currentOpts, null);
+        : getRequiredShotCount(studioOptionsRef.current, null);
       expectedShotsRef.current = nextShots;
       setSyncedTotalShots(nextShots);
       setSyncedTemplateLabel(targetTpl?.name ?? 'Standard Strip');
 
+      isSoloRef.current = true;
       setIsSolo(true);
+      viewRef.current = 'booth';
       setView('booth');
       await initCamera();
     },
@@ -564,6 +631,7 @@ export default function App() {
     socketRef.current?.emit('leave-room');
     closePeerConnection();
     resetShootState();
+    isSoloRef.current = false;
     setIsSolo(false);
     setRoomId(null);
     roomIdRef.current = null;
@@ -571,6 +639,7 @@ export default function App() {
     setSwapped(false);
     setRoomError(null);
     updateUrlRoom(null);
+    viewRef.current = 'landing';
     setView('landing');
   };
 
@@ -719,54 +788,66 @@ export default function App() {
   const fetchCustomTemplates = useCallback(async () => {
     setTemplatesLoading(true);
     try {
-      const res = await fetch('/api/templates?scope=all');
-      if (!res.ok) return;
-      const data = await res.json();
-      const loaded: CustomTemplate[] = Array.isArray(data.templates) ? data.templates : [];
+      const loaded = await fetchCloudTemplates();
       customTemplatesRef.current = loaded;
       setCustomTemplates(loaded);
 
-      // Automatically select the newest uploaded template if none is currently valid,
+      // Automatically select the newest compatible template if none is currently valid,
       // and always re-sync slot count if the active template was edited
       const prev = studioOptionsRef.current;
+      const enforceMode = viewRef.current !== 'landing';
+      const activeIsSolo = isSoloRef.current;
+      const pool = enforceMode
+        ? loaded.filter((t) => isTemplateCompatible(t, activeIsSolo))
+        : loaded;
+
       const stillExists =
         prev.layout === 'custom' && prev.customTemplateId
           ? loaded.find((t) => t.id === prev.customTemplateId)
           : undefined;
+      const stillValid =
+        stillExists && (!enforceMode || isTemplateCompatible(stillExists, activeIsSolo))
+          ? stillExists
+          : undefined;
 
-      if (stillExists) {
-        const shots = Math.max(1, Math.min(12, stillExists.slots.length || TOTAL_SHOTS));
+      if (stillValid) {
+        const shots = Math.max(1, Math.min(12, stillValid.slots.length || TOTAL_SHOTS));
         expectedShotsRef.current = shots;
         setSyncedTotalShots(shots);
-        setSyncedTemplateLabel(stillExists.name);
+        setSyncedTemplateLabel(stillValid.name);
         if (roomIdRef.current) {
-          socketRef.current?.emit('sync-shots', { totalShots: shots, label: stillExists.name });
+          socketRef.current?.emit('sync-shots', { totalShots: shots, label: stillValid.name });
         }
-      } else if (loaded.length > 0) {
-        const first = loaded[0];
+      } else if (pool.length > 0) {
+        const first = pool[0];
         const shots = Math.max(1, Math.min(12, first.slots.length || TOTAL_SHOTS));
         expectedShotsRef.current = shots;
         setSyncedTotalShots(shots);
         setSyncedTemplateLabel(first.name);
-        setStudioOptions((curr) => ({
-          ...curr,
+        const nextOpts: StudioOptions = {
+          ...prev,
           layout: 'custom',
           customTemplateId: first.id,
-        }));
+        };
+        studioOptionsRef.current = nextOpts;
+        setStudioOptions(nextOpts);
         if (roomIdRef.current) {
           socketRef.current?.emit('sync-shots', { totalShots: shots, label: first.name });
         }
       } else {
-        expectedShotsRef.current = TOTAL_SHOTS;
-        setSyncedTotalShots(TOTAL_SHOTS);
-        setSyncedTemplateLabel('Standard Strip');
-        setStudioOptions((curr) => ({
-          ...curr,
+        const nextOpts: StudioOptions = {
+          ...prev,
           layout: 'strip',
           customTemplateId: null,
-        }));
+        };
+        studioOptionsRef.current = nextOpts;
+        setStudioOptions(nextOpts);
+        const shots = getRequiredShotCount(nextOpts, null);
+        expectedShotsRef.current = shots;
+        setSyncedTotalShots(shots);
+        setSyncedTemplateLabel('Standard Strip');
         if (roomIdRef.current) {
-          socketRef.current?.emit('sync-shots', { totalShots: TOTAL_SHOTS, label: 'Standard Strip' });
+          socketRef.current?.emit('sync-shots', { totalShots: shots, label: 'Standard Strip' });
         }
       }
     } catch {
@@ -813,11 +894,20 @@ export default function App() {
         layout: 'custom',
         customTemplateId: tpl.id,
       };
+      const nextShots = Math.max(1, Math.min(12, tpl.slots.length || TOTAL_SHOTS));
       studioOptionsRef.current = nextOpts;
       setStudioOptions(nextOpts);
-      await enterSolo(tpl);
+      expectedShotsRef.current = nextShots;
+      setSyncedTotalShots(nextShots);
+      setSyncedTemplateLabel(tpl.name);
+
+      if (getTemplateAudience(tpl) === 'duo') {
+        await enterRoom(generateRoomCode());
+      } else {
+        await enterSolo(tpl);
+      }
     },
-    [enterSolo]
+    [enterRoom, enterSolo]
   );
 
   const handleUpdateStudio = (partial: Partial<StudioOptions>) => {
@@ -856,6 +946,7 @@ export default function App() {
         view={view}
         roomId={roomId}
         isSolo={isSolo}
+        isAdmin={isAdmin}
         partnerConnected={partnerConnected}
         copied={copied}
         onGoHome={handleLeaveRoom}
@@ -869,6 +960,7 @@ export default function App() {
           localStream={localStream}
           cameraError={cameraError}
           roomError={roomError}
+          isAdmin={isAdmin}
           templates={customTemplates}
           templatesLoading={templatesLoading}
           onCreateRoom={handleCreateRoom}
@@ -884,6 +976,7 @@ export default function App() {
         <BoothView
           roomId={roomId || ''}
           isSolo={isSolo}
+          isAdmin={isAdmin}
           inviteUrl={inviteUrl}
           localOnLeft={localOnLeft}
           localStream={localStream}
@@ -923,6 +1016,7 @@ export default function App() {
         <StudioView
           roomId={roomId || ''}
           isSolo={isSolo}
+          isAdmin={isAdmin}
           localFrames={localFrames}
           partnerFrames={partnerFrames}
           localOnLeft={localOnLeft}

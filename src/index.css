@@ -134,6 +134,44 @@
   animation: countdownPop 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes feedbackMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.feedback-marquee-mask {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 6%,
+    #000 94%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 6%,
+    #000 94%,
+    transparent 100%
+  );
+}
+
+.feedback-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: feedbackMarquee var(--marquee-duration, 38s) linear infinite;
+}
+
+.feedback-marquee-viewport:hover .feedback-marquee-track,
+.feedback-marquee-viewport:focus-within .feedback-marquee-track {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -141,5 +179,14 @@
   .flash-active,
   .countdown-pop {
     animation: none;
+  }
+  .feedback-marquee-mask {
+    -webkit-mask-image: none;
+    mask-image: none;
+    overflow-x: auto;
+  }
+  .feedback-marquee-track {
+    animation: none;
+    padding-inline: 0.25rem;
   }
 }

@@ -5,6 +5,17 @@ export type LayoutType = 'strip' | 'custom';
 
 export type TemplateSlotMode = 'duo' | 'left' | 'right';
 export type TemplateLayerMode = 'overlay' | 'background';
+export type TemplateAudience = 'solo' | 'duo' | 'both';
+export type FeedbackMode = 'solo' | 'duo' | 'templates';
+
+export interface FeedbackEntry {
+  id: string;
+  name: string;
+  rating: number;
+  message: string;
+  mode: FeedbackMode;
+  createdAt: string;
+}
 
 export interface CustomTemplateSlot {
   id: string;
@@ -26,11 +37,29 @@ export interface CustomTemplate {
   width: number;
   height: number;
   layerMode: TemplateLayerMode;
+  audience?: TemplateAudience;
   hasTransparency: boolean;
   slots: CustomTemplateSlot[];
   imageUrl: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export function getTemplateAudience(tpl?: CustomTemplate | null): TemplateAudience {
+  if (tpl?.audience === 'solo' || tpl?.audience === 'duo') return tpl.audience;
+  return 'both';
+}
+
+export function isTemplateCompatible(tpl: CustomTemplate, isSolo: boolean): boolean {
+  const aud = getTemplateAudience(tpl);
+  if (aud === 'both') return true;
+  return isSolo ? aud === 'solo' : aud === 'duo';
+}
+
+export function getAudienceLabel(audience?: TemplateAudience): string {
+  if (audience === 'solo') return 'Solo';
+  if (audience === 'duo') return 'Duo';
+  return 'Solo & Duo';
 }
 
 export type FilterType = 'original' | 'mono' | 'warm' | 'fade' | 'sepia' | 'cool';

@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, CameraOff, RefreshCw, Upload, User } from 'lucide-react';
-import type { CustomTemplate } from '../types/booth';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ArrowUpRight, CameraOff, Lock, RefreshCw, Upload, User } from 'lucide-react';
+import { FeedbackSection } from './FeedbackSection';
+import {
+  getAudienceLabel,
+  getTemplateAudience,
+  type CustomTemplate,
+} from '../types/booth';
 
 interface LandingViewProps {
   localStream: MediaStream | null;
   cameraError: string | null;
   roomError: string | null;
+  isAdmin: boolean;
   templates: CustomTemplate[];
   templatesLoading: boolean;
   onCreateRoom: () => void;
@@ -20,6 +26,7 @@ export function LandingView({
   localStream,
   cameraError,
   roomError,
+  isAdmin,
   templates,
   templatesLoading,
   onCreateRoom,
@@ -31,6 +38,15 @@ export function LandingView({
 }: LandingViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [joinInput, setJoinInput] = useState('');
+  const [templateFilter, setTemplateFilter] = useState<'all' | 'solo' | 'duo'>('all');
+
+  const filteredTemplates = useMemo(() => {
+    if (templateFilter === 'all') return templates;
+    return templates.filter((tpl) => {
+      const aud = getTemplateAudience(tpl);
+      return aud === 'both' || aud === templateFilter;
+    });
+  }, [templates, templateFilter]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -120,17 +136,30 @@ export function LandingView({
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <span className="text-[13px] text-[var(--muted)]">
-                Have your own PNG, JPEG, or WebP frame?
-              </span>
-              <button
-                type="button"
-                onClick={onOpenTemplates}
-                className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border border-[var(--ink)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(17,17,16,0.06)] transition-colors duration-150 hover:bg-[var(--ink)] hover:text-white active:scale-[0.98]"
-              >
-                <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>Upload your own</span>
-              </button>
+              {isAdmin ? (
+                <>
+                  <span className="text-[13px] text-[var(--muted)]">
+                    Signed in as admin · Publish PNG, JPEG, or WebP frames for all users.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenTemplates}
+                    className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border border-[var(--ink)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(17,17,16,0.06)] transition-colors duration-150 hover:bg-[var(--ink)] hover:text-white active:scale-[0.98]"
+                  >
+                    <Upload className="h-3.5 w-3.5" strokeWidth={2} />
+                    <span>Upload your own</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenTemplates}
+                  className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
+                >
+                  <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>Admin template manager</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -242,26 +271,61 @@ export function LandingView({
             </h2>
             <p className="mt-2 text-[15px] text-[var(--muted)]">
               {templates.length > 0
-                ? 'Click any template to open a room ready for it, or upload your own PNG, JPEG, or WebP frame.'
-                : 'Upload your own PNG, JPEG, or WebP frames and they will appear here for everyone.'}
+                ? 'Filter by solo or duo, or click any frame to jump straight into the right booth.'
+                : isAdmin
+                  ? 'Upload PNG, JPEG, or WebP frames to publish them permanently for all users.'
+                  : 'Templates added by the admin will appear here for everyone.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-[13px] text-[var(--muted)]">
-            <p>
+            {templates.length > 0 && (
+              <div
+                className="flex items-center gap-1 rounded-[10px] bg-[var(--surface-muted)] p-1"
+                role="tablist"
+                aria-label="Filter templates by booth mode"
+              >
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'solo', label: 'Solo' },
+                    { id: 'duo', label: 'Duo' },
+                  ] as const
+                ).map((tab) => {
+                  const active = templateFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setTemplateFilter(tab.id)}
+                      className={`h-8 cursor-pointer whitespace-nowrap rounded-[7px] px-3 text-[12px] font-medium transition-colors duration-150 ${
+                        active
+                          ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                          : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <p className="whitespace-nowrap">
               <span>
-                {templates.length} {templates.length === 1 ? 'template' : 'templates'}
+                {filteredTemplates.length} {filteredTemplates.length === 1 ? 'template' : 'templates'}
               </span>
-              <span className="mx-2" aria-hidden="true">·</span>
-              <span>6 film tones</span>
             </p>
-            <button
-              type="button"
-              onClick={onOpenTemplates}
-              className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(17,17,16,0.16)] transition-all duration-150 hover:opacity-88 active:scale-[0.98]"
-            >
-              <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-              <span>Upload your own</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenTemplates}
+                className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(17,17,16,0.16)] transition-all duration-150 hover:opacity-88 active:scale-[0.98]"
+              >
+                <Upload className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>Upload your own</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -277,64 +341,97 @@ export function LandingView({
         ) : templates.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-[16px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-6 py-16 text-center">
             <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]">
-              <Upload className="h-5 w-5" strokeWidth={1.75} />
+              {isAdmin ? (
+                <Upload className="h-5 w-5" strokeWidth={1.75} />
+              ) : (
+                <Lock className="h-5 w-5" strokeWidth={1.75} />
+              )}
             </div>
             <h3 className="font-display text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)]">
-              No templates uploaded yet
+              No templates published yet
             </h3>
             <p className="mt-2 max-w-[44ch] text-[14px] leading-relaxed text-[var(--muted)]">
-              Add PNG, JPEG, or WebP frame images using the Template Converter. Once saved, they
-              become immediately available for everyone to shoot with.
+              {isAdmin
+                ? 'Add PNG, JPEG, or WebP frame images using the Template Converter. They save permanently to the cloud for every visitor.'
+                : 'You can still shoot a classic photo strip right now. Admin-added frames will show up here automatically.'}
             </p>
             <button
               type="button"
               onClick={onOpenTemplates}
               className="mt-6 inline-flex h-11 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[var(--ink)] px-6 text-[14px] font-medium text-white shadow-[0_2px_10px_rgba(17,17,16,0.16)] transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
             >
-              <Upload className="h-4 w-4" strokeWidth={2} />
-              <span>Upload your own</span>
+              {isAdmin ? (
+                <>
+                  <Upload className="h-4 w-4" strokeWidth={2} />
+                  <span>Upload your own</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="h-4 w-4" strokeWidth={2} />
+                  <span>Admin sign in</span>
+                </>
+              )}
+            </button>
+          </div>
+        ) : filteredTemplates.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-[14px] border border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
+            <p className="text-[14px] text-[var(--muted)]">
+              No {templateFilter} templates published yet.
+            </p>
+            <button
+              type="button"
+              onClick={() => setTemplateFilter('all')}
+              className="mt-3 cursor-pointer text-[13px] font-medium text-[var(--ink)] underline-offset-4 hover:underline"
+            >
+              Show all templates
             </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-7 sm:grid-cols-2 lg:grid-cols-3">
-            {templates.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => onStartWithTemplate(tpl)}
-                className="group flex cursor-pointer flex-col gap-4 text-left focus-visible:rounded-[14px]"
-              >
-                <div className="relative flex h-[280px] w-full items-center justify-center rounded-[14px] border border-transparent bg-[var(--surface-muted)] p-5 transition-colors duration-150 group-hover:border-[var(--border-strong)] group-hover:bg-[var(--surface)]">
-                  <img
-                    src={tpl.imageUrl}
-                    alt={tpl.name}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-auto max-w-full rounded-[4px] object-contain shadow-[0_10px_24px_rgba(17,17,16,0.12)] transition-transform duration-200 group-hover:-translate-y-1"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--ink)] opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100"
-                  >
-                    <ArrowUpRight className="h-4 w-4" strokeWidth={1.75} />
-                  </span>
-                </div>
-                <div className="space-y-1 px-0.5">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="font-display truncate text-[16px] font-semibold text-[var(--ink)] underline-offset-4 group-hover:underline">
-                      {tpl.name}
-                    </h3>
-                    <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--muted)]">
-                      {tpl.slots.length} {tpl.slots.length === 1 ? 'cut' : 'cuts'}
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      {tpl.layerMode === 'overlay' ? 'Overlay' : 'Frame'}
+            {filteredTemplates.map((tpl) => {
+              const aud = getTemplateAudience(tpl);
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => onStartWithTemplate(tpl)}
+                  className="group flex cursor-pointer flex-col gap-4 text-left focus-visible:rounded-[14px]"
+                >
+                  <div className="relative flex h-[280px] w-full items-center justify-center rounded-[14px] border border-transparent bg-[var(--surface-muted)] p-5 transition-colors duration-150 group-hover:border-[var(--border-strong)] group-hover:bg-[var(--surface)]">
+                    <img
+                      src={tpl.imageUrl}
+                      alt={tpl.name}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-auto max-w-full rounded-[4px] object-contain shadow-[0_10px_24px_rgba(17,17,16,0.12)] transition-transform duration-200 group-hover:-translate-y-1"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--ink)] opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100"
+                    >
+                      <ArrowUpRight className="h-4 w-4" strokeWidth={1.75} />
                     </span>
                   </div>
-                </div>
-              </button>
-            ))}
+                  <div className="space-y-1 px-0.5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <h3 className="font-display truncate text-[16px] font-semibold text-[var(--ink)] underline-offset-4 group-hover:underline">
+                        {tpl.name}
+                      </h3>
+                      <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--muted)]">
+                        {getAudienceLabel(aud)}
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        {tpl.slots.length} {tpl.slots.length === 1 ? 'cut' : 'cuts'}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
+
+      {/* Infinite-scrolling User Feedback */}
+      <FeedbackSection />
 
       {/* Quiet Privacy Footer */}
       <footer

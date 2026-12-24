@@ -1,0 +1,251 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'raghavrana970@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedUser()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 120
+        && data.createdAt == request.time;
+    }
+
+    function isValidTemplate(data) {
+      return data.keys().hasAll([
+          'name',
+          'ownerId',
+          'ownerUid',
+          'width',
+          'height',
+          'layerMode',
+          'hasTransparency',
+          'imageMime',
+          'chunkCount',
+          'slots',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'ownerId',
+          'ownerUid',
+          'width',
+          'height',
+          'layerMode',
+          'audience',
+          'hasTransparency',
+          'imageMime',
+          'chunkCount',
+          'slots',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 48
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 48
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerUid is string
+        && data.ownerUid.size() >= 1
+        && data.ownerUid.size() <= 128
+        && data.ownerUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.width is number
+        && data.width >= 100
+        && data.width <= 8000
+        && data.height is number
+        && data.height >= 100
+        && data.height <= 8000
+        && data.layerMode is string
+        && data.layerMode in ['overlay', 'background']
+        && (!('audience' in data) || (data.audience is string && data.audience in ['solo', 'duo', 'both']))
+        && data.hasTransparency is bool
+        && data.imageMime is string
+        && data.imageMime in ['image/png', 'image/jpeg', 'image/webp']
+        && data.chunkCount is int
+        && data.chunkCount >= 1
+        && data.chunkCount <= 8
+        && data.slots is list
+        && data.slots.size() >= 1
+        && data.slots.size() <= 12
+        && data.slots[0] is map
+        && data.slots[0].keys().hasAll(['id', 'x', 'y', 'w', 'h', 'radius', 'rotation', 'mode'])
+        && data.slots[0].id is string
+        && data.slots[0].id.size() >= 1
+        && data.slots[0].id.size() <= 32
+        && data.slots[0].mode in ['duo', 'left', 'right']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidImageChunk(data) {
+      return data.keys().hasAll(['index', 'data', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly(['index', 'data', 'ownerUid', 'createdAt'])
+        && data.index is int
+        && data.index >= 0
+        && data.index <= 7
+        && data.data is string
+        && data.data.size() >= 1
+        && data.data.size() <= 240000
+        && data.ownerUid is string
+        && data.ownerUid.size() >= 1
+        && data.ownerUid.size() <= 128
+        && data.ownerUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['name', 'rating', 'message', 'mode', 'authorUid', 'createdAt'])
+        && data.keys().hasOnly(['name', 'rating', 'message', 'mode', 'authorUid', 'createdAt'])
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 40
+        && data.rating is int
+        && data.rating >= 1
+        && data.rating <= 5
+        && data.message is string
+        && data.message.size() >= 4
+        && data.message.size() <= 280
+        && data.mode is string
+        && data.mode in ['solo', 'duo', 'templates']
+        && data.authorUid is string
+        && data.authorUid.size() >= 1
+        && data.authorUid.size() <= 128
+        && data.authorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp;
+    }
+
+    // ---------- /admins/{userId} (PII Isolated) ----------
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(userId) && isValidAdminRecord(incoming(), userId);
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(userId);
+    }
+
+    // ---------- /templates/{templateId} (Public Non-PII Catalog, Admin Writes) ----------
+    match /templates/{templateId} {
+      allow get: if isValidId(templateId);
+      allow list: if resource.data.chunkCount >= 1;
+
+      allow create: if isVerifiedUser()
+        && isValidId(templateId)
+        && isValidTemplate(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(templateId)
+        && isValidTemplate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'width',
+          'height',
+          'layerMode',
+          'audience',
+          'hasTransparency',
+          'imageMime',
+          'chunkCount',
+          'slots',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isVerifiedUser()
+        && isValidId(templateId)
+        && isAdmin();
+
+      // Master Gate subcollection for chunked template images
+      match /imageChunks/{chunkId} {
+        allow get: if isValidId(templateId) && isValidId(chunkId);
+        allow list: if isValidId(templateId) && resource.data.index >= 0;
+
+        allow create: if isVerifiedUser()
+          && isValidId(templateId)
+          && isValidId(chunkId)
+          && isValidImageChunk(incoming())
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/templates/$(templateId))
+          && isAdmin();
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(templateId)
+          && isValidId(chunkId)
+          && isAdmin();
+      }
+    }
+
+    // ---------- /feedback/{feedbackId} (Public Non-PII Reviews, Verified Create) ----------
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId);
+      allow list: if resource.data.rating >= 1;
+
+      allow create: if isVerifiedUser()
+        && isValidId(feedbackId)
+        && isValidFeedback(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(feedbackId)
+        && (existing().authorUid == request.auth.uid || isAdmin());
+    }
+  }
+}

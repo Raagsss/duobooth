@@ -46,8 +46,43 @@ function isValidImageDataUrl(val: unknown): val is string {
 
 const TEMPLATES_DIR = path.resolve(__dirname, 'data', 'templates');
 const TEMPLATES_INDEX_FILE = path.join(TEMPLATES_DIR, 'index.json');
+const FEEDBACK_DIR = path.resolve(__dirname, 'data');
+const FEEDBACK_FILE = path.join(FEEDBACK_DIR, 'feedback.json');
 const MAX_TEMPLATE_BYTES = 8_000_000;
 const MAX_TEMPLATES_PER_OWNER = 40;
+const MAX_FEEDBACK_ENTRIES = 200;
+
+interface StoredFeedbackEntry {
+  id: string;
+  name: string;
+  rating: number;
+  message: string;
+  mode: 'solo' | 'duo' | 'templates';
+  createdAt: string;
+}
+
+function readFeedbackEntries(): StoredFeedbackEntry[] {
+  if (!fs.existsSync(FEEDBACK_DIR)) {
+    fs.mkdirSync(FEEDBACK_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(FEEDBACK_FILE)) return [];
+  try {
+    const raw = fs.readFileSync(FEEDBACK_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeFeedbackEntries(entries: StoredFeedbackEntry[]): void {
+  if (!fs.existsSync(FEEDBACK_DIR)) {
+    fs.mkdirSync(FEEDBACK_DIR, { recursive: true });
+  }
+  const tmpFile = `${FEEDBACK_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(entries, null, 2), 'utf8');
+  fs.renameSync(tmpFile, FEEDBACK_FILE);
+}
 
 interface StoredTemplateSlot {
   id: string;
@@ -478,6 +513,56 @@ async function startServer() {
 
     writeTemplatesIndex(records.filter((r) => !(r.ownerId === ownerId && r.id === templateId)));
     res.json({ ok: true });
+  });
+
+  // List persisted user feedback entries (newest first)
+  app.get('/api/feedback', (_req, res) => {
+    const entries = readFeedbackEntries().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    res.json({ feedback: entries });
+  });
+
+  // Save a new user feedback submission
+  app.post('/api/feedback', (req, res) => {
+    const name = String(req.body?.name ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+    const message = String(req.body?.message ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 280);
+    const rawRating = Number(req.body?.rating);
+    const rating = Number.isFinite(rawRating) ? Math.round(rawRating) : 0;
+    const rawMode = String(req.body?.mode ?? '').trim().toLowerCase();
+    const mode: 'solo' | 'duo' | 'templates' =
+      rawMode === 'solo' ? 'solo' : rawMode === 'templates' ? 'templates' : 'duo';
+
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Enter your name (at least 2 characters).' });
+      return;
+    }
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      res.status(400).json({ error: 'Select a star rating from 1 to 5.' });
+      return;
+    }
+    if (message.length < 4) {
+      res.status(400).json({ error: 'Write a short note (at least 4 characters).' });
+      return;
+    }
+
+    const entry: StoredFeedbackEntry = {
+      id: `fb-${crypto.randomBytes(6).toString('hex')}`,
+      name,
+      rating,
+      message,
+      mode,
+      createdAt: new Date().toISOString(),
+    };
+
+    const existing = readFeedbackEntries();
+    const next = [entry, ...existing].slice(0, MAX_FEEDBACK_ENTRIES);
+    writeFeedbackEntries(next);
+    res.status(201).json({ entry });
   });
 
   io.on('connection', (socket) => {

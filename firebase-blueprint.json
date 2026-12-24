@@ -1,0 +1,229 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin account record granting permission to manage shared photobooth templates.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin user."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Verified email address of the admin user."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the admin record was created."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "TemplateSlot": {
+      "title": "TemplateSlot",
+      "description": "Normalized photo aperture geometry inside a custom photobooth template.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number" },
+        "h": { "type": "number" },
+        "radius": { "type": "number" },
+        "rotation": { "type": "number" },
+        "mode": { "type": "string", "enum": ["duo", "left", "right"] },
+        "zIndex": { "type": "number" },
+        "borderPad": { "type": "number" }
+      },
+      "required": ["id", "x", "y", "w", "h", "radius", "rotation", "mode"]
+    },
+    "Template": {
+      "title": "Template",
+      "description": "Admin-published photobooth template metadata shared publicly with all visitors. Image data is stored in chunk subcollection docs to stay well below document limits.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Display name shown to users."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin label identifier for grouping templates."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin creator."
+        },
+        "width": {
+          "type": "number",
+          "description": "Template pixel width (100..8000)."
+        },
+        "height": {
+          "type": "number",
+          "description": "Template pixel height (100..8000)."
+        },
+        "layerMode": {
+          "type": "string",
+          "enum": ["overlay", "background"],
+          "description": "Whether the frame draws above or behind captured photos."
+        },
+        "audience": {
+          "type": "string",
+          "enum": ["solo", "duo", "both"],
+          "description": "Whether this template is designed for solo shots, duo rooms, or both."
+        },
+        "hasTransparency": {
+          "type": "boolean",
+          "description": "True if the template image contains transparent cutout holes."
+        },
+        "imageMime": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp"],
+          "description": "MIME type of the stored template image."
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Number of ordered imageChunks subcollection documents (1..8)."
+        },
+        "slots": {
+          "type": "array",
+          "description": "Bounded array (1..12) of photo placement slot objects."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "name",
+        "ownerId",
+        "ownerUid",
+        "width",
+        "height",
+        "layerMode",
+        "hasTransparency",
+        "imageMime",
+        "chunkCount",
+        "slots",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TemplateImageChunk": {
+      "title": "TemplateImageChunk",
+      "description": "Ordered base64 data chunk belonging to a parent template document.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "number",
+          "description": "Zero-based chunk order (0..7)."
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240000,
+          "description": "Base64 substring of the optimized template data URL."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin who uploaded this chunk."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["index", "data", "ownerUid", "createdAt"]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Verified user review and star rating displayed on the public infinite-scrolling feedback wall (no PII stored).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Public display name entered by the reviewer."
+        },
+        "rating": {
+          "type": "number",
+          "description": "Star rating integer between 1 and 5."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 280,
+          "description": "Short review text."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["solo", "duo", "templates"],
+          "description": "Booth mode the reviewer used."
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the verified author."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        }
+      },
+      "required": ["name", "rating", "message", "mode", "authorUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin role documents; readable only by the matching user or existing admin."
+    },
+    "/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/Template" },
+      "description": "Publicly readable catalog of admin-curated photobooth templates; writable strictly by verified admins."
+    },
+    "/templates/{templateId}/imageChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/TemplateImageChunk" },
+      "description": "Publicly readable image chunks for a parent template; writable strictly by verified admins."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "Publicly readable user reviews with star ratings; creatable by verified signed-in users, deletable by author or admin."
+    }
+  }
+}

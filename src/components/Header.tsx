@@ -1,10 +1,11 @@
-import { Check, Copy, Upload } from 'lucide-react';
+import { Check, Copy, Lock, Upload } from 'lucide-react';
 import type { ViewMode } from '../types/booth';
 
 interface HeaderProps {
   view: ViewMode;
   roomId: string | null;
   isSolo: boolean;
+  isAdmin: boolean;
   partnerConnected: boolean;
   copied: boolean;
   onGoHome: () => void;
@@ -17,6 +18,7 @@ export function Header({
   view,
   roomId,
   isSolo,
+  isAdmin,
   partnerConnected,
   copied,
   onGoHome,
@@ -84,6 +86,12 @@ export function Header({
               Templates
             </a>
             <a
+              href="#feedback"
+              className="whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
+            >
+              Reviews
+            </a>
+            <a
               href="#privacy"
               className="whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
             >
@@ -92,10 +100,23 @@ export function Header({
             <button
               type="button"
               onClick={onOpenTemplates}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(17,17,16,0.04)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--ink)] hover:text-white active:scale-[0.98]"
+              className={
+                isAdmin
+                  ? 'inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(17,17,16,0.04)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--ink)] hover:text-white active:scale-[0.98]'
+                  : 'inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4'
+              }
             >
-              <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
-              <span>Upload template</span>
+              {isAdmin ? (
+                <>
+                  <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
+                  <span>Upload template</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>Admin</span>
+                </>
+              )}
             </button>
           </nav>
         )}

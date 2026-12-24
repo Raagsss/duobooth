@@ -19,6 +19,9 @@ import {
   PATTERN_OPTIONS,
   SEAM_OPTIONS,
   STAMP_FONT_OPTIONS,
+  getAudienceLabel,
+  getTemplateAudience,
+  isTemplateCompatible,
   type CustomTemplate,
   type StudioOptions,
 } from '../types/booth';
@@ -29,6 +32,7 @@ type StudioTab = 'template' | 'style' | 'finish';
 interface StudioViewProps {
   roomId: string;
   isSolo: boolean;
+  isAdmin: boolean;
   localFrames: string[];
   partnerFrames: string[];
   localOnLeft: boolean;
@@ -78,6 +82,7 @@ function SegmentedRow<T extends string | number>({
 export function StudioView({
   roomId,
   isSolo,
+  isAdmin,
   localFrames,
   partnerFrames,
   localOnLeft,
@@ -92,6 +97,11 @@ export function StudioView({
   const [dimensions, setDimensions] = useState<{ w: number; h: number } | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>('template');
   const [copiedImage, setCopiedImage] = useState(false);
+
+  const compatibleTemplates = useMemo(
+    () => customTemplates.filter((tpl) => isTemplateCompatible(tpl, isSolo)),
+    [customTemplates, isSolo]
+  );
 
   const activeCustomTemplate = useMemo(
     () =>
@@ -234,14 +244,16 @@ export function StudioView({
               <h2 className="font-display text-[20px] font-semibold tracking-[-0.025em] text-[var(--ink)]">
                 Customize strip
               </h2>
-              <button
-                type="button"
-                onClick={onOpenTemplateManager}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--ink)] px-3 text-[12px] font-medium text-white shadow-[0_1px_3px_rgba(17,17,16,0.12)] transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
-              >
-                <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>Upload frame</span>
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenTemplateManager}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--ink)] px-3 text-[12px] font-medium text-white shadow-[0_1px_3px_rgba(17,17,16,0.12)] transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
+                >
+                  <Upload className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>Upload frame</span>
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-1 rounded-[10px] bg-[var(--surface-muted)] p-1" role="tablist" aria-label="Customize sections">
@@ -279,19 +291,21 @@ export function StudioView({
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[12px] font-medium text-[var(--muted)]">
-                      Available templates ({customTemplates.length})
+                      {isSolo ? 'Solo' : 'Duo'} templates ({compatibleTemplates.length})
                     </p>
-                    <button
-                      type="button"
-                      onClick={onOpenTemplateManager}
-                      className="cursor-pointer whitespace-nowrap text-[12px] font-medium text-[var(--ink)] underline-offset-4 hover:underline"
-                    >
-                      Manage
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={onOpenTemplateManager}
+                        className="cursor-pointer whitespace-nowrap text-[12px] font-medium text-[var(--ink)] underline-offset-4 hover:underline"
+                      >
+                        Manage
+                      </button>
+                    )}
                   </div>
-                  {customTemplates.length > 0 ? (
+                  {compatibleTemplates.length > 0 ? (
                     <div className="grid grid-cols-3 gap-2">
-                      {customTemplates.map((tpl) => {
+                      {compatibleTemplates.map((tpl) => {
                         const active =
                           options.layout === 'custom' && options.customTemplateId === tpl.id;
                         return (
@@ -316,21 +330,26 @@ export function StudioView({
                             />
                             <span className="w-full truncate text-center">{tpl.name}</span>
                             <span className="font-mono-num text-[10px] text-[var(--muted)]">
-                              {tpl.slots.length} {tpl.slots.length === 1 ? 'cut' : 'cuts'}
+                              {getAudienceLabel(getTemplateAudience(tpl))} · {tpl.slots.length}{' '}
+                              {tpl.slots.length === 1 ? 'cut' : 'cuts'}
                             </span>
                           </button>
                         );
                       })}
                     </div>
-                  ) : (
+                  ) : isAdmin ? (
                     <button
                       type="button"
                       onClick={onOpenTemplateManager}
                       className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-dashed border-[var(--ink)]/40 bg-[var(--surface)] px-3 py-5 text-[12px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--surface-muted)]"
                     >
                       <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
-                      <span>Upload PNG, JPEG, or WebP template</span>
+                      <span>Upload {isSolo ? 'solo' : 'duo'} template</span>
                     </button>
+                  ) : (
+                    <p className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-4 text-center text-[12px] text-[var(--muted)]">
+                      No {isSolo ? 'solo' : 'duo'} templates published yet.
+                    </p>
                   )}
                 </div>
 

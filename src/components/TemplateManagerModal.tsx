@@ -1,8 +1,11 @@
 import {
+  CloudUpload,
   Copy,
   Crop,
   Eraser,
   Eye,
+  Lock,
+  LogOut,
   Magnet,
   Plus,
   RefreshCw,
@@ -24,12 +27,23 @@ import {
 } from 'react';
 import {
   DEFAULT_STUDIO_OPTIONS,
+  getAudienceLabel,
+  getTemplateAudience,
   type CustomTemplate,
   type CustomTemplateSlot,
   type StudioOptions,
+  type TemplateAudience,
   type TemplateLayerMode,
   type TemplateSlotMode,
 } from '../types/booth';
+import { useAuth } from '../context/AuthContext';
+import {
+  createCloudTemplate,
+  deleteCloudTemplate,
+  fetchLocalUnmigratedTemplates,
+  migrateLocalTemplatesToCloud,
+  updateCloudTemplate,
+} from '../lib/templateCloud';
 import { renderStripToCanvas } from '../utils/stripRenderer';
 import {
   analyzeUploadedTemplateFile,
@@ -114,6 +128,7 @@ export function TemplateManagerModal({
   onSelectTemplate,
   canApplyToStudio,
 }: TemplateManagerModalProps) {
+  const { user, authReady, isAdmin, authBusy, authError, signInWithGoogle, signOutUser } = useAuth();
   const [ownerDraft, setOwnerDraft] = useState(ownerId);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [templateName, setTemplateName] = useState('');
@@ -122,6 +137,7 @@ export function TemplateManagerModal({
   const [imgSize, setImgSize] = useState<{ w: number; h: number }>({ w: 1200, h: 1800 });
   const [hasTransparency, setHasTransparency] = useState(false);
   const [layerMode, setLayerMode] = useState<TemplateLayerMode>('background');
+  const [audience, setAudience] = useState<TemplateAudience>('both');
   const [templateBounds, setTemplateBounds] = useState<TemplateBounds | null>(null);
   const [showBoundsGuide, setShowBoundsGuide] = useState(true);
   const [slots, setSlots] = useState<CustomTemplateSlot[]>([]);
@@ -132,6 +148,7 @@ export function TemplateManagerModal({
   const [busy, setBusy] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [imageModified, setImageModified] = useState(false);
+  const [localUnmigrated, setLocalUnmigrated] = useState<CustomTemplate[]>([]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -141,6 +158,21 @@ export function TemplateManagerModal({
   useEffect(() => {
     setOwnerDraft(ownerId);
   }, [ownerId]);
+
+  useEffect(() => {
+    if (!open || !isAdmin) {
+      setLocalUnmigrated([]);
+      return;
+    }
+    const cloudIds = new Set(templates.map((t) => t.id));
+    let cancelled = false;
+    fetchLocalUnmigratedTemplates(cloudIds).then((missing) => {
+      if (!cancelled) setLocalUnmigrated(missing);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isAdmin, templates]);
 
   const sampleFrames = useMemo(() => {
     if (typeof document === 'undefined') return { local: [], partner: [] };
@@ -177,6 +209,7 @@ export function TemplateManagerModal({
       width: imgSize.w,
       height: imgSize.h,
       layerMode,
+      audience,
       hasTransparency,
       slots,
       imageUrl: imageDataUrl,
@@ -293,6 +326,7 @@ export function TemplateManagerModal({
     setOriginalImageDataUrl(null);
     setHasTransparency(false);
     setLayerMode('background');
+    setAudience('both');
     setTemplateBounds(null);
     setSlots([]);
     setSelectedSlotId(null);
@@ -318,6 +352,7 @@ export function TemplateManagerModal({
       setImgSize({ w: result.width, h: result.height });
       setHasTransparency(result.hasTransparency);
       setLayerMode(result.layerMode);
+      setAudience('both');
       setTemplateBounds(result.templateBounds);
       setShowBoundsGuide(true);
       setSlots(result.slots);
@@ -354,6 +389,7 @@ export function TemplateManagerModal({
     setImgSize({ w: tpl.width, h: tpl.height });
     setHasTransparency(tpl.hasTransparency);
     setLayerMode(tpl.layerMode);
+    setAudience(getTemplateAudience(tpl));
     setTemplateBounds(null);
     setSlots(tpl.slots.map((s) => ({ ...s })));
     setSelectedSlotId(tpl.slots[0]?.id ?? null);
@@ -650,41 +686,32 @@ export function TemplateManagerModal({
       let savedTemplate: CustomTemplate;
 
       if (editingId) {
-        const res = await fetch(
-          `/api/templates/${encodeURIComponent(ownerId)}/${encodeURIComponent(editingId)}`,
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              name: templateName.trim() || 'Custom Template',
-              layerMode,
-              hasTransparency,
-              slots,
-              imageDataUrl: imageModified ? imageDataUrl : undefined,
-            }),
-          }
-        );
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to update template.');
-        savedTemplate = data.template;
-      } else {
-        const res = await fetch('/api/templates', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ownerId: cleanOwner,
-            name: templateName.trim() || 'Custom Template',
-            width: imgSize.w,
-            height: imgSize.h,
-            layerMode,
-            hasTransparency,
-            slots,
-            imageDataUrl,
-          }),
+        const existingTpl = templates.find((t) => t.id === editingId);
+        if (!existingTpl) throw new Error('Template not found.');
+        savedTemplate = await updateCloudTemplate(existingTpl, {
+          id: editingId,
+          ownerId: cleanOwner,
+          name: templateName.trim() || 'Custom Template',
+          width: imgSize.w,
+          height: imgSize.h,
+          layerMode,
+          audience,
+          hasTransparency,
+          slots,
+          imageDataUrl: imageModified ? imageDataUrl : undefined,
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to save template.');
-        savedTemplate = data.template;
+      } else {
+        savedTemplate = await createCloudTemplate({
+          ownerId: cleanOwner,
+          name: templateName.trim() || 'Custom Template',
+          width: imgSize.w,
+          height: imgSize.h,
+          layerMode,
+          audience,
+          hasTransparency,
+          slots,
+          imageDataUrl,
+        });
       }
 
       await onTemplatesChanged();
@@ -692,14 +719,48 @@ export function TemplateManagerModal({
       setImageDataUrl(savedTemplate.imageUrl);
       setOriginalImageDataUrl(savedTemplate.imageUrl);
       setImageModified(false);
-      setStatusMessage(`Saved "${savedTemplate.name}" under ID "${cleanOwner}".`);
+      setStatusMessage(`Published "${savedTemplate.name}" to cloud for all users.`);
 
       if (applyAfterSave && canApplyToStudio) {
         onSelectTemplate(savedTemplate);
         onClose();
       }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Save failed.');
+      let readable = err instanceof Error ? err.message : 'Save failed.';
+      try {
+        const parsed = JSON.parse(readable);
+        if (parsed?.error) readable = parsed.error;
+      } catch {
+        // Keep plain error message
+      }
+      setErrorMessage(readable);
+      setStatusMessage(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMigrateLocal = async () => {
+    if (localUnmigrated.length === 0) return;
+    setBusy(true);
+    setErrorMessage(null);
+    setStatusMessage(`Uploading ${localUnmigrated.length} existing templates to cloud…`);
+    try {
+      const count = await migrateLocalTemplatesToCloud(localUnmigrated);
+      setLocalUnmigrated([]);
+      await onTemplatesChanged();
+      setStatusMessage(
+        `Saved ${count} ${count === 1 ? 'template' : 'templates'} permanently to cloud for all users.`
+      );
+    } catch (err) {
+      let readable = err instanceof Error ? err.message : 'Migration failed.';
+      try {
+        const parsed = JSON.parse(readable);
+        if (parsed?.error) readable = parsed.error;
+      } catch {
+        // Keep plain error message
+      }
+      setErrorMessage(readable);
       setStatusMessage(null);
     } finally {
       setBusy(false);
@@ -710,25 +771,113 @@ export function TemplateManagerModal({
     setBusy(true);
     setErrorMessage(null);
     try {
-      const res = await fetch(
-        `/api/templates/${encodeURIComponent(tpl.ownerId)}/${encodeURIComponent(tpl.id)}`,
-        { method: 'DELETE' }
-      );
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Failed to delete template.');
-      }
+      await deleteCloudTemplate(tpl.id);
       if (editingId === tpl.id) resetEditor();
       await onTemplatesChanged();
-      setStatusMessage(`Removed "${tpl.name}".`);
+      setStatusMessage(`Removed "${tpl.name}" from cloud.`);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Delete failed.');
+      let readable = err instanceof Error ? err.message : 'Delete failed.';
+      try {
+        const parsed = JSON.parse(readable);
+        if (parsed?.error) readable = parsed.error;
+      } catch {
+        // Keep plain error message
+      }
+      setErrorMessage(readable);
     } finally {
       setBusy(false);
     }
   };
 
   if (!open) return null;
+
+  // Admin Login Gate — only verified admin can upload/edit/delete shared cloud templates
+  if (!authReady || !isAdmin) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Admin Sign In"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="w-full max-w-[440px] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-7 shadow-[0_24px_64px_rgba(17,17,16,0.18)]">
+          <div className="mb-5 flex items-start justify-between gap-4">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]">
+              <Lock className="h-4 w-4" strokeWidth={1.85} />
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)]"
+            >
+              <X className="h-4 w-4" strokeWidth={1.85} />
+            </button>
+          </div>
+
+          {!authReady ? (
+            <p className="py-4 text-[14px] text-[var(--muted)]">Checking sign-in status…</p>
+          ) : !user ? (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <h2 className="font-display text-[22px] font-semibold tracking-[-0.025em] text-[var(--ink)]">
+                  Admin sign in
+                </h2>
+                <p className="text-[14px] leading-relaxed text-[var(--muted)]">
+                  Only the site admin can upload, edit, or delete templates. Every published template saves to the cloud and appears for all users across deployments.
+                </p>
+              </div>
+              {authError && (
+                <p role="alert" className="text-[13px] font-medium text-[#b42318]">
+                  {authError}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={signInWithGoogle}
+                className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--ink)] px-5 text-[14px] font-medium text-white transition-opacity duration-150 hover:opacity-88 disabled:opacity-50"
+              >
+                {authBusy ? 'Signing in…' : 'Sign in with Google'}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <h2 className="font-display text-[22px] font-semibold tracking-[-0.025em] text-[var(--ink)]">
+                  Admin access required
+                </h2>
+                <p className="text-[14px] leading-relaxed text-[var(--muted)]">
+                  You&apos;re signed in as <span className="font-medium text-[var(--ink)]">{user.email}</span>, which doesn&apos;t have admin access to manage shared templates. You can still browse and shoot with every published template.
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={signOutUser}
+                  className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--border)] bg-[var(--bg)] px-4 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] disabled:opacity-50"
+                >
+                  <LogOut className="h-3.5 w-3.5" strokeWidth={1.85} />
+                  <span>Sign out</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="h-10 cursor-pointer rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white hover:opacity-88"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -778,6 +927,16 @@ export function TemplateManagerModal({
                 Load
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={signOutUser}
+              title={`Signed in as ${user?.email ?? ''}`}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[12px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)]"
+            >
+              <LogOut className="h-3.5 w-3.5" strokeWidth={1.8} />
+              <span>Sign out</span>
+            </button>
 
             <button
               type="button"
@@ -1081,6 +1240,36 @@ export function TemplateManagerModal({
                     Frame on top
                   </button>
                 </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[12px] font-medium text-[var(--muted)]">Template for</p>
+                  <div className="grid grid-cols-3 gap-1 rounded-[10px] bg-[var(--surface-muted)] p-1">
+                    {(
+                      [
+                        { id: 'solo', label: 'Solo' },
+                        { id: 'duo', label: 'Duo' },
+                        { id: 'both', label: 'Both' },
+                      ] as { id: TemplateAudience; label: string }[]
+                    ).map((opt) => {
+                      const active = audience === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setAudience(opt.id)}
+                          className={`h-9 cursor-pointer whitespace-nowrap rounded-[7px] text-[12px] font-medium transition-colors duration-150 ${
+                            active
+                              ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                              : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* Boundary & Photo Detection Tools */}
@@ -1359,9 +1548,24 @@ export function TemplateManagerModal({
 
           {/* Saved Library — all uploaded templates are available to users */}
           <div className={`space-y-3 ${imageDataUrl ? 'border-t border-[var(--border)] pt-4' : ''}`}>
+            {localUnmigrated.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleMigrateLocal}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-[var(--ink)] bg-[var(--bg)] px-3 py-2.5 text-[12px] font-medium text-[var(--ink)] transition-colors duration-150 hover:bg-[var(--ink)] hover:text-white disabled:opacity-50"
+              >
+                <CloudUpload className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>
+                  Import {localUnmigrated.length} existing{' '}
+                  {localUnmigrated.length === 1 ? 'template' : 'templates'} to cloud
+                </span>
+              </button>
+            )}
+
             <div className="flex items-center justify-between gap-2">
               <p className="text-[12px] font-medium text-[var(--muted)]">
-                Available to all users
+                Published in cloud (all users)
               </p>
               <span className="font-mono-num text-[11px] text-[var(--muted)]">
                 {templates.length} {templates.length === 1 ? 'template' : 'templates'}
@@ -1400,6 +1604,7 @@ export function TemplateManagerModal({
                         </p>
                         <p className="text-[11px] text-[var(--muted)]">
                           {tpl.slots.length} {tpl.slots.length === 1 ? 'slot' : 'slots'} ·{' '}
+                          {getAudienceLabel(getTemplateAudience(tpl))} ·{' '}
                           {tpl.layerMode === 'overlay' ? 'Overlay' : 'Background'}
                         </p>
                       </div>

@@ -470,7 +470,11 @@ export async function deleteCloudTemplate(templateId: string): Promise<void> {
 // One-click migration helper so templates uploaded before cloud storage aren't lost
 export async function fetchLocalUnmigratedTemplates(existingCloudIds: Set<string>): Promise<CustomTemplate[]> {
   try {
-    const res = await fetch('/api/templates?scope=all');
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken) return [];
+    const res = await fetch('/api/templates?scope=all', {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
     if (!res.ok) return [];
     const data = await res.json();
     const locals: CustomTemplate[] = Array.isArray(data.templates) ? data.templates : [];
@@ -481,7 +485,12 @@ export async function fetchLocalUnmigratedTemplates(existingCloudIds: Set<string
 }
 
 async function fetchUrlAsDataUrl(src: string): Promise<string> {
-  const res = await fetch(src);
+  const idToken = await auth.currentUser?.getIdToken();
+  const headers: Record<string, string> = {};
+  if (idToken && src.startsWith('/api/')) {
+    headers.Authorization = `Bearer ${idToken}`;
+  }
+  const res = await fetch(src, { headers });
   if (!res.ok) throw new Error(`Could not load local template image (${src}).`);
   const blob = await res.blob();
   return new Promise((resolve, reject) => {

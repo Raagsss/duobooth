@@ -39,6 +39,12 @@ function isEmbeddedFrame(): boolean {
   }
 }
 
+function getUnauthorizedDomainMessage(): string {
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  const target = host ? `"${host}"` : 'this domain';
+  return `Sign-in is not yet allowed for ${target}. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -48,16 +54,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // Finish any Google redirect sign-in that ran as a popup-blocker fallback
-    void getRedirectResult(auth).catch((err) => {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          'This domain is not yet allowed for Google sign-in. Add it in Firebase Console → Authentication → Settings → Authorized domains.'
-        );
-      } else if (code && code !== 'auth/null-user') {
-        setAuthError('Google sign-in could not be completed. Please try again.');
-      }
-    });
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          setUser(res.user);
+          setAuthError(null);
+          if (!res.user.emailVerified) {
+            setAuthError('Your Google email address needs to be verified before signing in.');
+          }
+        }
+      })
+      .catch((err) => {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'auth/unauthorized-domain') {
+          setAuthError(getUnauthorizedDomainMessage());
+        } else if (code && code !== 'auth/null-user') {
+          setAuthError(`Google sign-in could not be completed (${code}). Allow popups for this site and try again.`);
+        }
+      });
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -69,8 +83,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const snap = await getDoc(doc(db, 'admins', nextUser.uid));
-        if (snap.exists()) {
+        let foundAdminDoc = false;
+        try {
+          const snap = await getDoc(doc(db, 'admins', nextUser.uid));
+          foundAdminDoc = snap.exists();
+        } catch {
+          foundAdminDoc = false;
+        }
+        if (foundAdminDoc) {
           setIsAdmin(true);
           return;
         }
@@ -92,6 +112,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      if (!cred.user.emailVerified) {
+        setAuthError('Your Google email address needs to be verified before signing in.');
+      }
       return cred.user;
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
@@ -106,10 +129,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           try {
             await signInWithRedirect(auth, googleProvider);
             return null;
-          } catch {
-            setAuthError(
-              'Your browser blocked the sign-in popup and redirect failed. Allow popups for this site and try again.'
-            );
+          } catch (redirectErr) {
+            const redirectCode = (redirectErr as { code?: string })?.code ?? '';
+            if (redirectCode === 'auth/unauthorized-domain') {
+              setAuthError(getUnauthorizedDomainMessage());
+            } else {
+              const suffix = redirectCode ? ` (${redirectCode})` : '';
+              setAuthError(
+                `Your browser blocked the sign-in popup and redirect failed${suffix}. Allow popups for this site and try again.`
+              );
+            }
             return null;
           }
         }
@@ -117,9 +146,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           'Your browser blocked the sign-in popup. Allow popups for this site (or open the app in its own browser tab to sign in directly).'
         );
       } else if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          'This domain is not yet allowed for Google sign-in. Add it in Firebase Console → Authentication → Settings → Authorized domains.'
-        );
+        setAuthError(getUnauthorizedDomainMessage());
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Network error while connecting to Google sign-in. Check your connection and try again.');
+      } else if (code === 'auth/web-storage-unsupported' || code === 'auth/third-party-cookie-blocked') {
+        setAuthError('Browser storage cookies are blocked for sign-in. Allow cookies or try a regular browser tab.');
       } else {
         setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
       }

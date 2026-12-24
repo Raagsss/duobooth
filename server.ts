@@ -4,44 +4,13 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { Server } from 'socket.io';
-import type { Socket } from 'socket.io';
 import { analyzeTemplateWithGemini } from './src/server/templateAnalyzer.ts';
-
-interface RoomUser {
-  id: string;
-  role: 'host' | 'guest';
-}
-
-interface RoomState {
-  users: RoomUser[];
-  swapped: boolean;
-  timerSeconds: 3 | 5;
-  totalShots: number;
-  templateLabel: string;
-  shooting: boolean;
-  timerHandle: ReturnType<typeof setTimeout> | null;
-}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
-
-function sanitizeRoomId(raw: unknown): string {
-  return String(raw ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, '')
-    .slice(0, 24);
-}
-
-function isValidImageDataUrl(val: unknown): val is string {
-  if (typeof val !== 'string') return false;
-  if (val.length > 5_000_000) return false;
-  return val.startsWith('data:image/jpeg;base64,') || val.startsWith('data:image/png;base64,');
-}
 
 const TEMPLATES_DIR = path.resolve(__dirname, 'data', 'templates');
 const TEMPLATES_INDEX_FILE = path.join(TEMPLATES_DIR, 'index.json');
@@ -71,13 +40,15 @@ function loadFirebaseProjectIds(): FirebaseProjectIds | null {
 const FIREBASE_IDS = loadFirebaseProjectIds();
 
 // Verify the caller holds a valid Firebase ID token that satisfies the Firestore isAdmin() rule
-async function verifyAdminBearerToken(req: express.Request): Promise<{ ok: boolean; status: number; error?: string }> {
+async function verifyAdminBearerToken(
+  req: express.Request
+): Promise<{ ok: boolean; status: number; error?: string }> {
   if (!FIREBASE_IDS) {
     return { ok: false, status: 503, error: 'Authentication service is not configured.' };
   }
   const authHeader = req.headers.authorization;
   if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
-    return { ok: false, status: 401, error: 'Sign in with the admin Google account to analyze templates.' };
+    return { ok: false, status: 401, error: 'Sign in with the admin Google account to continue.' };
   }
   const idToken = authHeader.slice(7).trim();
   if (!idToken || idToken.length > 4096 || !/^[A-Za-z0-9._-]+$/.test(idToken)) {
@@ -97,49 +68,53 @@ async function verifyAdminBearerToken(req: express.Request): Promise<{ ok: boole
     if (resp.status === 401) {
       return { ok: false, status: 401, error: 'Your session expired. Sign in again to continue.' };
     }
-    return { ok: false, status: 403, error: 'Only the site admin can use template analysis.' };
+    return { ok: false, status: 403, error: 'Only the site admin can access this endpoint.' };
   } catch {
     return { ok: false, status: 503, error: 'Unable to verify permissions right now. Please try again.' };
   }
 }
 
-// Lightweight per-key sliding window rate limiter for the vision API route
-const ANALYZE_WINDOW_MS = 5 * 60 * 1000;
-const ANALYZE_MAX_REQUESTS = 15;
-const analyzeBuckets = new Map<string, number[]>();
+// Bounded per-IP sliding-window rate limiter
+interface RateBucketConfig {
+  windowMs: number;
+  maxRequests: number;
+  buckets: Map<string, number[]>;
+}
 
-function isRateLimited(key: string): boolean {
+const ANALYZE_LIMITER: RateBucketConfig = {
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 15,
+  buckets: new Map(),
+};
+
+const READ_LIMITER: RateBucketConfig = {
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+  buckets: new Map(),
+};
+
+const MAX_BUCKETS = 2000;
+
+function isRateLimited(limiter: RateBucketConfig, key: string): boolean {
   const now = Date.now();
-  const hits = (analyzeBuckets.get(key) ?? []).filter((ts) => now - ts < ANALYZE_WINDOW_MS);
-  if (hits.length >= ANALYZE_MAX_REQUESTS) {
-    analyzeBuckets.set(key, hits);
+  if (limiter.buckets.size > MAX_BUCKETS) {
+    for (const [bucketKey, timestamps] of limiter.buckets) {
+      const fresh = timestamps.filter((ts) => now - ts < limiter.windowMs);
+      if (fresh.length === 0) {
+        limiter.buckets.delete(bucketKey);
+      } else {
+        limiter.buckets.set(bucketKey, fresh);
+      }
+    }
+  }
+  const hits = (limiter.buckets.get(key) ?? []).filter((ts) => now - ts < limiter.windowMs);
+  if (hits.length >= limiter.maxRequests) {
+    limiter.buckets.set(key, hits);
     return true;
   }
   hits.push(now);
-  analyzeBuckets.set(key, hits);
+  limiter.buckets.set(key, hits);
   return false;
-}
-
-function isAllowedOrigin(origin: string | undefined): boolean {
-  if (!origin) return true; // Same-origin / non-browser clients without Origin header
-  try {
-    const parsed = new URL(origin);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    if (host === 'localhost' || host === '127.0.0.1') return true;
-    const configuredUrl = process.env.APP_URL;
-    if (configuredUrl) {
-      try {
-        if (new URL(configuredUrl).origin === parsed.origin) return true;
-      } catch {
-        // Ignore malformed APP_URL
-      }
-    }
-    if (host.endsWith('.run.app') && parsed.protocol === 'https:') return true;
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 interface StoredTemplateSlot {
@@ -231,100 +206,57 @@ function resolveTemplateImagePath(ownerId: string, templateId: string, ext: stri
   return safeFile;
 }
 
+const PROD_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https://*.googleusercontent.com",
+  "media-src 'self' blob: mediastream:",
+  "worker-src 'self' blob:",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://accounts.google.com wss://*.firebaseio.com",
+  "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ');
+
 async function startServer() {
   ensureTemplatesDir();
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (isProduction) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      res.setHeader('Content-Security-Policy', PROD_CSP);
+    }
     next();
   });
-  app.use(express.json({ limit: '14mb' }));
+
+  app.use(express.json({ limit: '1mb' }));
   const httpServer = http.createServer(app);
-
-  const io = new Server(httpServer, {
-    maxHttpBufferSize: 6_000_000,
-    cors: {
-      origin: (origin, callback) => {
-        if (isAllowedOrigin(origin)) {
-          callback(null, true);
-        } else {
-          callback(new Error('Origin not allowed'));
-        }
-      },
-    },
-  });
-
-  // In-memory room tracking (no database, zero saved photos)
-  const rooms = new Map<string, RoomState>();
-
-  function getRoom(roomId: string): RoomState {
-    let existing = rooms.get(roomId);
-    if (!existing) {
-      existing = {
-        users: [],
-        swapped: false,
-        timerSeconds: 3,
-        totalShots: 4,
-        templateLabel: 'Standard Strip',
-        shooting: false,
-        timerHandle: null,
-      };
-      rooms.set(roomId, existing);
-    }
-    return existing;
-  }
-
-  function clearShootTimer(room: RoomState | undefined): void {
-    if (!room) return;
-    if (room.timerHandle) {
-      clearTimeout(room.timerHandle);
-      room.timerHandle = null;
-    }
-    room.shooting = false;
-  }
-
-  function removeSocketFromRoom(socket: Socket, roomId: string | null): void {
-    if (!roomId) return;
-    socket.leave(roomId);
-
-    const room = rooms.get(roomId);
-    if (!room) return;
-
-    const wasMember = room.users.some((u) => u.id === socket.id);
-    if (!wasMember) return;
-
-    clearShootTimer(room);
-    room.users = room.users.filter((u) => u.id !== socket.id);
-
-    if (room.users.length === 0) {
-      rooms.delete(roomId);
-    } else {
-      room.users[0].role = 'host';
-      io.to(roomId).emit('peer-left', {
-        promotedRole: 'host',
-        peerCount: room.users.length,
-      });
-    }
-  }
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
 
   // Admin-only AI vision inspection of uploaded template outer bounds and photo placement windows
-  app.post('/api/templates/analyze', async (req, res) => {
-    const authCheck = await verifyAdminBearerToken(req);
-    if (!authCheck.ok) {
-      res.status(authCheck.status).json({ error: authCheck.error });
+  app.post('/api/templates/analyze', express.json({ limit: '14mb' }), async (req, res) => {
+    const rateKey = req.ip || 'unknown';
+    if (isRateLimited(ANALYZE_LIMITER, rateKey)) {
+      res.status(429).json({ error: 'Too many analysis requests. Please wait a few minutes and try again.' });
       return;
     }
 
-    const rateKey = req.ip || 'unknown';
-    if (isRateLimited(rateKey)) {
-      res.status(429).json({ error: 'Too many analysis requests. Please wait a few minutes and try again.' });
+    const authCheck = await verifyAdminBearerToken(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
       return;
     }
 
@@ -352,8 +284,20 @@ async function startServer() {
     }
   });
 
-  // List uploaded templates — pass ?scope=all (or omit ownerId) to return all templates available to users
-  app.get('/api/templates', (req, res) => {
+  // Admin-only read access to pre-cloud local templates for one-click migration into Firestore
+  app.get('/api/templates', async (req, res) => {
+    const rateKey = req.ip || 'unknown';
+    if (isRateLimited(READ_LIMITER, rateKey)) {
+      res.status(429).json({ error: 'Too many requests. Please slow down.' });
+      return;
+    }
+
+    const authCheck = await verifyAdminBearerToken(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
     const scope = String(req.query.scope ?? '').trim().toLowerCase();
     const ownerId = sanitizeOwnerId(req.query.ownerId);
     const allRecords = readTemplatesIndex().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -365,8 +309,20 @@ async function startServer() {
     res.json({ ownerId, templates: records.map(toPublicTemplate) });
   });
 
-  // Serve stored template image file
-  app.get('/api/templates/:ownerId/:templateId/image', (req, res) => {
+  // Admin-only local template image fetch for migration
+  app.get('/api/templates/:ownerId/:templateId/image', async (req, res) => {
+    const rateKey = req.ip || 'unknown';
+    if (isRateLimited(READ_LIMITER, rateKey)) {
+      res.status(429).end();
+      return;
+    }
+
+    const authCheck = await verifyAdminBearerToken(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.error });
+      return;
+    }
+
     const ownerId = sanitizeOwnerId(req.params.ownerId);
     const templateId = sanitizeTemplateId(req.params.templateId);
     if (!ownerId || !templateId) {
@@ -393,205 +349,24 @@ async function startServer() {
             ? 'image/webp'
             : 'image/jpeg';
       res.setHeader('Content-Type', mime);
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', 'private, max-age=300');
       res.sendFile(filePath);
     } catch {
       res.status(400).end();
     }
   });
 
-  // Legacy local-disk write/feedback endpoints were retired when templates and feedback moved to Firestore.
-  // Read-only GET /api/templates and image routes remain only for one-click admin migration of pre-cloud templates.
-
-  io.on('connection', (socket) => {
-    let currentRoomId: string | null = null;
-
-    socket.on('join-room', (rawRoomId: unknown) => {
-      const roomId = sanitizeRoomId(rawRoomId);
-      if (!roomId) {
-        socket.emit('room-error', { message: 'Enter a valid room code to join.' });
-        return;
-      }
-
-      if (currentRoomId && currentRoomId !== roomId) {
-        removeSocketFromRoom(socket, currentRoomId);
-        currentRoomId = null;
-      }
-
-      const room = getRoom(roomId);
-      const alreadyInRoom = room.users.find((u) => u.id === socket.id);
-
-      if (!alreadyInRoom && room.users.length >= 2) {
-        socket.emit('room-full', { roomId });
-        return;
-      }
-
-      currentRoomId = roomId;
-      socket.join(roomId);
-
-      let role: 'host' | 'guest';
-      if (alreadyInRoom) {
-        role = alreadyInRoom.role;
-      } else {
-        role = room.users.length === 0 ? 'host' : 'guest';
-        room.users.push({ id: socket.id, role });
-      }
-
-      socket.emit('room-joined', {
-        roomId,
-        role,
-        peerCount: room.users.length,
-        swapped: room.swapped,
-        timerSeconds: room.timerSeconds,
-        totalShots: room.totalShots,
-        templateLabel: room.templateLabel,
-      });
-
-      if (room.users.length === 2) {
-        const hostUser = room.users.find((u) => u.id !== socket.id);
-        if (hostUser) {
-          io.to(hostUser.id).emit('peer-ready', { initiator: true });
-          socket.emit('peer-ready', { initiator: false });
-        }
-      }
-    });
-
-    socket.on('leave-room', () => {
-      removeSocketFromRoom(socket, currentRoomId);
-      currentRoomId = null;
-    });
-
-    // WebRTC signaling relay (offer / answer / ice candidate)
-    socket.on('signal', (payload: unknown) => {
-      if (!currentRoomId || !payload || typeof payload !== 'object') return;
-      socket.to(currentRoomId).emit('signal', payload);
-    });
-
-    // Sync left/right side swap
-    socket.on('sync-swap', (rawSwapped: unknown) => {
-      if (!currentRoomId) return;
-      const room = rooms.get(currentRoomId);
-      if (!room || room.shooting) return;
-      room.swapped = Boolean(rawSwapped);
-      io.to(currentRoomId).emit('sync-swap', room.swapped);
-    });
-
-    // Sync countdown duration (3s or 5s)
-    socket.on('sync-timer', (rawSeconds: unknown) => {
-      if (!currentRoomId) return;
-      const room = rooms.get(currentRoomId);
-      if (!room || room.shooting) return;
-      const nextTimer: 3 | 5 = Number(rawSeconds) === 5 ? 5 : 3;
-      room.timerSeconds = nextTimer;
-      io.to(currentRoomId).emit('sync-timer', nextTimer);
-    });
-
-    // Sync selected template's required photo count across both partners
-    socket.on('sync-shots', (payload?: { totalShots?: unknown; label?: unknown }) => {
-      if (!currentRoomId) return;
-      const room = rooms.get(currentRoomId);
-      if (!room || room.shooting) return;
-      const rawCount = Math.round(Number(payload?.totalShots) || 4);
-      room.totalShots = Math.max(1, Math.min(12, rawCount));
-      if (typeof payload?.label === 'string' && payload.label.trim()) {
-        room.templateLabel = payload.label.trim().slice(0, 32);
-      }
-      io.to(currentRoomId).emit('sync-shots', {
-        totalShots: room.totalShots,
-        templateLabel: room.templateLabel,
-      });
-    });
-
-    // Server-authoritative synchronized countdown loop matching template slot count
-    socket.on('start-shoot', (payload?: { timerSeconds?: number; totalShots?: number }) => {
-      if (!currentRoomId) return;
-      const room = rooms.get(currentRoomId);
-      if (!room || room.shooting || room.users.length < 2) return;
-
-      const requestedShots = Number(payload?.totalShots ?? room.totalShots);
-      const totalShots = Math.max(1, Math.min(12, Math.round(requestedShots || 4)));
-      const requested = payload?.timerSeconds ?? room.timerSeconds;
-      const countdownStart: 3 | 5 = Number(requested) === 5 ? 5 : 3;
-      room.timerSeconds = countdownStart;
-      room.totalShots = totalShots;
-      room.shooting = true;
-
-      io.to(currentRoomId).emit('shoot-started', {
-        totalShots,
-        timerSeconds: countdownStart,
-      });
-
-      let shotIndex = 0;
-
-      const runShot = () => {
-        if (!currentRoomId || !rooms.has(currentRoomId) || !room.shooting) return;
-        let secondsLeft = countdownStart;
-
-        const tick = () => {
-          if (!currentRoomId || !rooms.has(currentRoomId) || !room.shooting) return;
-
-          if (secondsLeft > 0) {
-            io.to(currentRoomId).emit('shot-countdown', {
-              shotIndex,
-              totalShots,
-              secondsLeft,
-            });
-            secondsLeft -= 1;
-            room.timerHandle = setTimeout(tick, 1000);
-          } else {
-            io.to(currentRoomId).emit('shot-snap', { shotIndex, totalShots });
-            shotIndex += 1;
-
-            if (shotIndex < totalShots) {
-              room.timerHandle = setTimeout(runShot, 1300);
-            } else {
-              room.shooting = false;
-              room.timerHandle = setTimeout(() => {
-                if (currentRoomId && rooms.has(currentRoomId)) {
-                  io.to(currentRoomId).emit('shoot-complete', { totalShots });
-                }
-              }, 600);
-            }
-          }
-        };
-
-        tick();
-      };
-
-      runShot();
-    });
-
-    // Relay crisp captured local half-frame directly to partner (no storage)
-    socket.on('photo-frame', (payload: { shotIndex?: unknown; dataUrl?: unknown }) => {
-      if (!currentRoomId || !payload) return;
-      const shotIndex = Number(payload.shotIndex);
-      if (!Number.isInteger(shotIndex) || shotIndex < 0 || shotIndex >= 12) return;
-      if (!isValidImageDataUrl(payload.dataUrl)) return;
-
-      socket.to(currentRoomId).emit('partner-frame', {
-        shotIndex,
-        dataUrl: payload.dataUrl,
-      });
-    });
-
-    // Sync returning to live booth for retake
-    socket.on('retake-session', () => {
-      if (!currentRoomId) return;
-      const room = rooms.get(currentRoomId);
-      clearShootTimer(room);
-      io.to(currentRoomId).emit('retake-session');
-    });
-
-    socket.on('disconnect', () => {
-      removeSocketFromRoom(socket, currentRoomId);
-      currentRoomId = null;
-    });
-  });
+  // Note: Duo Booth room signaling runs over serverless Firestore rooms (src/lib/roomSync.ts),
+  // so legacy unauthenticated Socket.IO relay handlers and disk write routes have been retired.
 
   if (isProduction) {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.use(express.static(distPath, { dotfiles: 'deny' }));
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'Not found.' });
+        return;
+      }
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {

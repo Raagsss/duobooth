@@ -393,7 +393,7 @@ export function FeedbackSection() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   maxLength={40}
-                  placeholder="Raghav"
+                  placeholder="Alex"
                   required
                   className="h-11 w-full rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] transition-colors duration-150 focus:border-[var(--ink)] focus:outline-none"
                 />

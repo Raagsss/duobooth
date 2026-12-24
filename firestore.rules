@@ -28,6 +28,13 @@ service cloud.firestore {
         && (id.size() == 0 || id.matches('^[a-zA-Z0-9_\\-]+$'));
     }
 
+    function isValidActivePeerId(id) {
+      return id is string
+        && id.size() >= 8
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -235,14 +242,9 @@ service cloud.firestore {
     function isValidRoomSignal(data) {
       return data.keys().hasAll(['from', 'to', 'type', 'payload', 'createdAt'])
         && data.keys().hasOnly(['from', 'to', 'type', 'payload', 'createdAt'])
-        && data.from is string
-        && data.from.size() >= 1
-        && data.from.size() <= 64
-        && data.from.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.to is string
-        && data.to.size() >= 1
-        && data.to.size() <= 64
-        && data.to.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidActivePeerId(data.from)
+        && isValidActivePeerId(data.to)
+        && data.from != data.to
         && data.type is string
         && data.type in ['offer', 'answer', 'candidate']
         && data.payload is string
@@ -258,10 +260,7 @@ service cloud.firestore {
         && data.shootId.size() >= 1
         && data.shootId.size() <= 32
         && data.shootId.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.from is string
-        && data.from.size() >= 1
-        && data.from.size() <= 64
-        && data.from.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidActivePeerId(data.from)
         && data.shotIndex is int
         && data.shotIndex >= 0
         && data.shotIndex <= 11
@@ -367,13 +366,35 @@ service cloud.firestore {
 
       allow create: if isValidRoomId(roomId)
         && isValidRoom(incoming())
+        && isValidActivePeerId(incoming().hostId)
+        && incoming().guestId == ''
+        && incoming().shootStatus == 'idle'
+        && incoming().shootId == ''
         && incoming().updatedAt == request.time;
 
       allow update: if isValidRoomId(roomId)
         && isValidRoom(incoming())
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'hostId',
+          'guestId',
+          'swapped',
+          'timerSeconds',
+          'totalShots',
+          'templateLabel',
+          'shootId',
+          'shootStatus',
+          'shootStartedAt',
+          'shootTotalShots',
+          'shootTimerSeconds',
+          'retakeSeq',
+          'updatedAt'
+        ]);
 
-      allow delete: if isValidRoomId(roomId);
+      allow delete: if isValidRoomId(roomId)
+        && (existing().hostId == ''
+          || existing().guestId == ''
+          || request.time > existing().updatedAt + duration.value(15, 'm'));
 
       match /signals/{signalId} {
         allow get: if isValidRoomId(roomId) && isValidId(signalId);

@@ -25,6 +25,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Keep workspace chat attachments out of production builds so private screenshots/snippets are never served publicly
+          const distAttachments = path.resolve(distDir, 'assets', 'aistudio');
+          if (fs.existsSync(distAttachments)) {
+            fs.rmSync(distAttachments, {recursive: true, force: true});
+          }
         },
       },
     ],

@@ -152,25 +152,13 @@ export function Header({
               <span>{copied ? 'Link copied' : 'Invite partner'}</span>
             </button>
           ) : (
-            <div className="flex items-center gap-2">
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={onOpenTemplates}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--ink)] hover:text-white active:scale-[0.98] md:hidden"
-                >
-                  <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
-                  <span>Upload</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onCreateRoom}
-                className="inline-flex h-10 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
-              >
-                Start booth
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onCreateRoom}
+              className="inline-flex h-10 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
+            >
+              Start booth
+            </button>
           )}
         </div>
       </div>

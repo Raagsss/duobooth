@@ -130,18 +130,7 @@ export function TemplateManagerModal({
   onSelectTemplate,
   canApplyToStudio,
 }: TemplateManagerModalProps) {
-  const {
-    user,
-    authReady,
-    isAdmin,
-    adminChecking,
-    adminError,
-    authBusy,
-    authError,
-    signInWithGoogle,
-    signOutUser,
-    recheckAdmin,
-  } = useAuth();
+  const { user, authReady, isAdmin, authBusy, authError, signInWithGoogle, signOutUser } = useAuth();
   const [ownerDraft, setOwnerDraft] = useState(ownerId);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [templateName, setTemplateName] = useState('');
@@ -805,7 +794,7 @@ export function TemplateManagerModal({
   if (!open) return null;
 
   // Admin Login Gate — only verified admin can upload/edit/delete shared cloud templates
-  if (!authReady || adminChecking || !isAdmin) {
+  if (!authReady || !isAdmin) {
     return (
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5 backdrop-blur-[2px]"
@@ -831,10 +820,8 @@ export function TemplateManagerModal({
             </button>
           </div>
 
-          {!authReady || adminChecking ? (
-            <p className="py-4 text-[14px] text-[var(--muted)]">
-              {user ? 'Verifying admin access…' : 'Checking sign-in status…'}
-            </p>
+          {!authReady ? (
+            <p className="py-4 text-[14px] text-[var(--muted)]">Checking sign-in status…</p>
           ) : !user ? (
             <div className="space-y-4">
               <div className="space-y-1.5">
@@ -863,28 +850,13 @@ export function TemplateManagerModal({
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <h2 className="font-display text-[22px] font-semibold tracking-[-0.025em] text-[var(--ink)]">
-                  {adminError ? 'Unable to verify access' : 'Admin access required'}
+                  Admin access required
                 </h2>
                 <p className="text-[14px] leading-relaxed text-[var(--muted)]">
-                  {adminError
-                    ? adminError
-                    : `You're signed in as ${user.email ?? 'this account'}, which doesn't have admin access to manage shared templates. You can still browse and shoot with every published template.`}
+                  You&apos;re signed in as <span className="font-medium text-[var(--ink)]">{user.email}</span>, which doesn&apos;t have admin access to manage shared templates. You can still browse and shoot with every published template.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                {adminError && (
-                  <button
-                    type="button"
-                    disabled={adminChecking}
-                    onClick={() => {
-                      void recheckAdmin();
-                    }}
-                    className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--ink)] px-4 text-[13px] font-medium text-white hover:opacity-88 disabled:opacity-50"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.85} />
-                    <span>Retry</span>
-                  </button>
-                )}
+              <div className="flex items-center gap-2.5 pt-1">
                 <button
                   type="button"
                   disabled={authBusy}
@@ -897,7 +869,7 @@ export function TemplateManagerModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="h-10 cursor-pointer rounded-full border border-[var(--border)] px-5 text-[13px] font-medium text-[var(--ink)] hover:border-[var(--ink)]"
+                  className="h-10 cursor-pointer rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white hover:opacity-88"
                 >
                   Done
                 </button>

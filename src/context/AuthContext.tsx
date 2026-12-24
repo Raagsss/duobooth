@@ -7,8 +7,10 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -28,6 +30,15 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function isEmbeddedFrame(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -36,6 +47,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Finish any Google redirect sign-in that ran as a popup-blocker fallback
+    void getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'This domain is not yet allowed for Google sign-in. Add it in Firebase Console → Authentication → Settings → Authorized domains.'
+        );
+      } else if (code && code !== 'auth/null-user') {
+        setAuthError('Google sign-in could not be completed. Please try again.');
+      }
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
 
@@ -75,8 +98,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return null;
       }
-      if (code === 'auth/popup-blocked') {
-        setAuthError('Your browser blocked the sign-in popup. Allow popups for this site and try again.');
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        if (!isEmbeddedFrame()) {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return null;
+          } catch {
+            setAuthError(
+              'Your browser blocked the sign-in popup and redirect failed. Allow popups for this site and try again.'
+            );
+            return null;
+          }
+        }
+        setAuthError(
+          'Your browser blocked the sign-in popup. Allow popups for this site (or open the app in its own browser tab to sign in directly).'
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'This domain is not yet allowed for Google sign-in. Add it in Firebase Console → Authentication → Settings → Authorized domains.'
+        );
       } else {
         setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
       }

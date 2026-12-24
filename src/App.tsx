@@ -79,6 +79,7 @@ export default function App() {
   const [partnerConnected, setPartnerConnected] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
 
   const [shooting, setShooting] = useState(false);
   const [developing, setDeveloping] = useState(false);
@@ -1035,6 +1036,81 @@ export default function App() {
     }
   };
 
+  const handleReconnectRoom = useCallback(async () => {
+    const activeRoom = roomIdRef.current;
+    if (!activeRoom || isSoloRef.current || reconnecting) return;
+
+    setReconnecting(true);
+    setRoomError(null);
+    try {
+      // Restart camera if track was stopped/muted by OS switching apps
+      const tracks = localStreamRef.current?.getVideoTracks() ?? [];
+      if (tracks.length === 0 || tracks.every((t) => t.readyState === 'ended')) {
+        localStreamRef.current = null;
+        await initCamera();
+      }
+
+      const myId = myPeerIdRef.current;
+      detachRoomListeners();
+      closePeerConnection();
+      partnerIdRef.current = '';
+      await clearRoomSignalsForPeer(activeRoom, myId);
+
+      const joined = await joinCloudRoom(activeRoom, myId, {
+        timerSeconds: timerSecondsRef.current,
+        totalShots: syncedTotalShotsRef.current || TOTAL_SHOTS,
+        templateLabel: syncedTemplateLabelRef.current || 'Standard Strip',
+      });
+
+      if (roomIdRef.current !== activeRoom) return;
+
+      roleRef.current = joined.role;
+      setRole(joined.role);
+      setSwapped(Boolean(joined.state.swapped));
+      setTimerSeconds(joined.state.timerSeconds === 5 ? 5 : 3);
+      setSyncedTotalShots(joined.state.totalShots);
+      expectedShotsRef.current = joined.state.totalShots;
+      setSyncedTemplateLabel(joined.state.templateLabel);
+      lastRetakeSeqRef.current = joined.state.retakeSeq || 0;
+
+      signalsUnsubRef.current = subscribeToRoomSignals(activeRoom, myId, (sig) => {
+        void handleIncomingSignal(activeRoom, sig);
+      });
+
+      roomUnsubRef.current = subscribeToCloudRoom(
+        activeRoom,
+        (state) => handleRoomSnapshot(activeRoom, state),
+        () => {
+          setRoomError('Lost connection to the room service. Tap Reconnect to try again.');
+        }
+      );
+
+      if (joined.partnerId) {
+        partnerIdRef.current = joined.partnerId;
+        const pc = createPeerConnection();
+        if (joined.role === 'host') {
+          void sendOfferWith(pc, { iceRestart: true });
+        } else {
+          // Ask host's connection to renegotiate cleanly by sending a polite offer
+          void sendOfferWith(pc, { iceRestart: true });
+        }
+      }
+    } catch {
+      setRoomError('Could not reconnect right now. Try again or start a new room.');
+    } finally {
+      setTimeout(() => setReconnecting(false), 900);
+    }
+  }, [
+    closePeerConnection,
+    createPeerConnection,
+    detachRoomListeners,
+    handleIncomingSignal,
+    handleRoomSnapshot,
+    initCamera,
+    reconnecting,
+    sendOfferWith,
+  ]);
+
   const fetchCustomTemplates = useCallback(async () => {
     setTemplatesLoading(true);
     try {
@@ -1211,6 +1287,7 @@ export default function App() {
         partnerConnected={partnerConnected}
         copied={copied}
         onGoHome={handleLeaveRoom}
+        onDisconnectRoom={handleLeaveRoom}
         onCreateRoom={handleCreateRoom}
         onCopyLink={handleCopyLink}
         onOpenTemplates={() => setTemplateManagerOpen(true)}
@@ -1259,6 +1336,7 @@ export default function App() {
           flashKey={flashKey}
           muted={muted}
           copied={copied}
+          reconnecting={reconnecting}
           onSwapSides={handleSwapSides}
           onToggleTimer={handleToggleTimer}
           onStartShoot={handleStartShoot}
@@ -1267,6 +1345,9 @@ export default function App() {
           onToggleMute={() => setMuted((prev) => !prev)}
           onCopyLink={handleCopyLink}
           onRetryCamera={initCamera}
+          onReconnect={() => {
+            void handleReconnectRoom();
+          }}
           onLeaveRoom={handleLeaveRoom}
           onSelectCustomTemplate={handleSelectCustomTemplate}
           onOpenTemplateManager={() => setTemplateManagerOpen(true)}

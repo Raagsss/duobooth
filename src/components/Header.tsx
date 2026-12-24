@@ -1,4 +1,4 @@
-import { Check, Copy, Lock, Upload } from 'lucide-react';
+import { Check, Copy, Lock, PhoneOff, Upload } from 'lucide-react';
 import type { ViewMode } from '../types/booth';
 
 interface HeaderProps {
@@ -9,6 +9,7 @@ interface HeaderProps {
   partnerConnected: boolean;
   copied: boolean;
   onGoHome: () => void;
+  onDisconnectRoom: () => void;
   onCreateRoom: () => void;
   onCopyLink: () => void;
   onOpenTemplates: () => void;
@@ -22,6 +23,7 @@ export function Header({
   partnerConnected,
   copied,
   onGoHome,
+  onDisconnectRoom,
   onCreateRoom,
   onCopyLink,
   onOpenTemplates,
@@ -130,6 +132,15 @@ export function Header({
               className="inline-flex h-10 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] active:scale-[0.98]"
             >
               Exit solo
+            </button>
+          ) : isInRoom && partnerConnected ? (
+            <button
+              type="button"
+              onClick={onDisconnectRoom}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[#b42318] hover:bg-[#fef2f2] hover:text-[#b42318] active:scale-[0.98]"
+            >
+              <PhoneOff className="h-3.5 w-3.5" strokeWidth={1.85} />
+              <span>Disconnect</span>
             </button>
           ) : isInRoom ? (
             <button

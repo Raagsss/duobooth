@@ -5,6 +5,7 @@ import {
   CameraOff,
   Check,
   Copy,
+  PhoneOff,
   RefreshCw,
   Timer,
   Upload,
@@ -45,6 +46,7 @@ interface BoothViewProps {
   flashKey: number;
   muted: boolean;
   copied: boolean;
+  reconnecting: boolean;
   onSwapSides: () => void;
   onToggleTimer: () => void;
   onStartShoot: () => void;
@@ -53,6 +55,7 @@ interface BoothViewProps {
   onToggleMute: () => void;
   onCopyLink: () => void;
   onRetryCamera: () => void;
+  onReconnect: () => void;
   onLeaveRoom: () => void;
   onSelectCustomTemplate: (tpl: CustomTemplate) => void;
   onOpenTemplateManager: () => void;
@@ -81,6 +84,7 @@ export function BoothView({
   flashKey,
   muted,
   copied,
+  reconnecting,
   onSwapSides,
   onToggleTimer,
   onStartShoot,
@@ -89,6 +93,7 @@ export function BoothView({
   onToggleMute,
   onCopyLink,
   onRetryCamera,
+  onReconnect,
   onLeaveRoom,
   onSelectCustomTemplate,
   onOpenTemplateManager,
@@ -243,13 +248,35 @@ export function BoothView({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onLeaveRoom}
-          className="cursor-pointer whitespace-nowrap text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
-        >
-          {isSolo ? 'Exit solo' : 'Leave room'}
-        </button>
+        <div className="flex items-center gap-2">
+          {!isSolo && (
+            <button
+              type="button"
+              onClick={onReconnect}
+              disabled={reconnecting || shooting || developing}
+              title="Refresh video connection with your partner"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${reconnecting ? 'animate-spin' : ''}`}
+                strokeWidth={1.85}
+              />
+              <span>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onLeaveRoom}
+            className={
+              isSolo
+                ? 'cursor-pointer whitespace-nowrap text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4'
+                : 'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[#b42318] hover:bg-[#fef2f2] hover:text-[#b42318]'
+            }
+          >
+            {!isSolo && <PhoneOff className="h-3.5 w-3.5" strokeWidth={1.85} />}
+            <span>{isSolo ? 'Exit solo' : 'Disconnect'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Dominant Darkroom Viewfinder (Single full camera in solo mode, split pair in duo mode) */}

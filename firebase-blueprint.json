@@ -206,6 +206,67 @@
         }
       },
       "required": ["name", "rating", "message", "mode", "authorUid", "createdAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Ephemeral two-person Duo Booth session state for serverless WebRTC pairing and synchronized countdowns (no PII, no room listing).",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "guestId": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "swapped": { "type": "boolean" },
+        "timerSeconds": { "type": "number" },
+        "totalShots": { "type": "number" },
+        "templateLabel": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "shootId": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "shootStatus": { "type": "string", "enum": ["idle", "shooting", "retake"] },
+        "shootStartedAt": { "type": "number" },
+        "shootTotalShots": { "type": "number" },
+        "shootTimerSeconds": { "type": "number" },
+        "retakeSeq": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hostId",
+        "guestId",
+        "swapped",
+        "timerSeconds",
+        "totalShots",
+        "templateLabel",
+        "shootId",
+        "shootStatus",
+        "shootStartedAt",
+        "shootTotalShots",
+        "shootTimerSeconds",
+        "retakeSeq",
+        "updatedAt"
+      ]
+    },
+    "RoomSignal": {
+      "title": "RoomSignal",
+      "description": "Transient WebRTC SDP offer, answer, or ICE candidate relayed between the two peers inside a room.",
+      "type": "object",
+      "properties": {
+        "from": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "to": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": { "type": "string", "enum": ["offer", "answer", "candidate"] },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["from", "to", "type", "payload", "createdAt"]
+    },
+    "RoomFrame": {
+      "title": "RoomFrame",
+      "description": "Transient captured JPEG half-frame exchanged between the two peers during a single shoot session and deleted on retake/leave.",
+      "type": "object",
+      "properties": {
+        "shootId": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "from": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "shotIndex": { "type": "number" },
+        "dataUrl": { "type": "string", "minLength": 1, "maxLength": 450000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shootId", "from", "shotIndex", "dataUrl", "createdAt"]
     }
   },
   "firestore": {
@@ -224,6 +285,18 @@
     "/feedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/Feedback" },
       "description": "Publicly readable user reviews with star ratings; creatable by verified signed-in users, deletable by author or admin."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Non-listable ephemeral room session document accessed only via exact invite code."
+    },
+    "/rooms/{roomId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/RoomSignal" },
+      "description": "Transient WebRTC signaling messages scoped to a parent room."
+    },
+    "/rooms/{roomId}/frames/{frameId}": {
+      "schema": { "$ref": "#/entities/RoomFrame" },
+      "description": "Transient captured JPEG half-frames exchanged during a Duo shoot and deleted afterward."
     }
   }
 }

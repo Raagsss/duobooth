@@ -21,6 +21,7 @@ import {
   STAMP_FONT_OPTIONS,
   getAudienceLabel,
   getTemplateAudience,
+  getTemplateClickLabel,
   isTemplateCompatible,
   type CustomTemplate,
   type StudioOptions,
@@ -330,8 +331,8 @@ export function StudioView({
                             />
                             <span className="w-full truncate text-center">{tpl.name}</span>
                             <span className="font-mono-num text-[10px] text-[var(--muted)]">
-                              {getAudienceLabel(getTemplateAudience(tpl))} · {tpl.slots.length}{' '}
-                              {tpl.slots.length === 1 ? 'cut' : 'cuts'}
+                              {getAudienceLabel(getTemplateAudience(tpl))} ·{' '}
+                              {getTemplateClickLabel(tpl, isSolo)}
                             </span>
                           </button>
                         );

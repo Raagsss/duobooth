@@ -15,6 +15,19 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidRoomId(id) {
+      return id is string
+        && id.size() >= 4
+        && id.size() <= 24
+        && id.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function isValidPeerId(id) {
+      return id is string
+        && id.size() <= 64
+        && (id.size() == 0 || id.matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -161,6 +174,105 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+          'hostId',
+          'guestId',
+          'swapped',
+          'timerSeconds',
+          'totalShots',
+          'templateLabel',
+          'shootId',
+          'shootStatus',
+          'shootStartedAt',
+          'shootTotalShots',
+          'shootTimerSeconds',
+          'retakeSeq',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'hostId',
+          'guestId',
+          'swapped',
+          'timerSeconds',
+          'totalShots',
+          'templateLabel',
+          'shootId',
+          'shootStatus',
+          'shootStartedAt',
+          'shootTotalShots',
+          'shootTimerSeconds',
+          'retakeSeq',
+          'updatedAt'
+        ])
+        && isValidPeerId(data.hostId)
+        && isValidPeerId(data.guestId)
+        && data.swapped is bool
+        && data.timerSeconds is int
+        && (data.timerSeconds == 3 || data.timerSeconds == 5)
+        && data.totalShots is int
+        && data.totalShots >= 1
+        && data.totalShots <= 12
+        && data.templateLabel is string
+        && data.templateLabel.size() >= 1
+        && data.templateLabel.size() <= 48
+        && data.shootId is string
+        && data.shootId.size() <= 32
+        && data.shootStatus is string
+        && data.shootStatus in ['idle', 'shooting', 'retake']
+        && data.shootStartedAt is int
+        && data.shootStartedAt >= 0
+        && data.shootTotalShots is int
+        && data.shootTotalShots >= 1
+        && data.shootTotalShots <= 12
+        && data.shootTimerSeconds is int
+        && (data.shootTimerSeconds == 3 || data.shootTimerSeconds == 5)
+        && data.retakeSeq is int
+        && data.retakeSeq >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomSignal(data) {
+      return data.keys().hasAll(['from', 'to', 'type', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['from', 'to', 'type', 'payload', 'createdAt'])
+        && data.from is string
+        && data.from.size() >= 1
+        && data.from.size() <= 64
+        && data.from.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.to is string
+        && data.to.size() >= 1
+        && data.to.size() <= 64
+        && data.to.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.type is string
+        && data.type in ['offer', 'answer', 'candidate']
+        && data.payload is string
+        && data.payload.size() >= 1
+        && data.payload.size() <= 16000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoomFrame(data) {
+      return data.keys().hasAll(['shootId', 'from', 'shotIndex', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['shootId', 'from', 'shotIndex', 'dataUrl', 'createdAt'])
+        && data.shootId is string
+        && data.shootId.size() >= 1
+        && data.shootId.size() <= 32
+        && data.shootId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.from is string
+        && data.from.size() >= 1
+        && data.from.size() <= 64
+        && data.from.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.shotIndex is int
+        && data.shotIndex >= 0
+        && data.shotIndex <= 11
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 32
+        && data.dataUrl.size() <= 450000
+        && (data.dataUrl.matches('^data:image/jpeg;base64,.*')
+          || data.dataUrl.matches('^data:image/png;base64,.*'))
+        && data.createdAt is timestamp;
+    }
+
     // ---------- /admins/{userId} (PII Isolated) ----------
     match /admins/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
@@ -246,6 +358,50 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(feedbackId)
         && (existing().authorUid == request.auth.uid || isAdmin());
+    }
+
+    // ---------- /rooms/{roomId} (Non-listable Ephemeral Duo Signaling) ----------
+    match /rooms/{roomId} {
+      allow get: if isValidRoomId(roomId);
+      allow list: if false;
+
+      allow create: if isValidRoomId(roomId)
+        && isValidRoom(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidRoomId(roomId)
+        && isValidRoom(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidRoomId(roomId);
+
+      match /signals/{signalId} {
+        allow get: if isValidRoomId(roomId) && isValidId(signalId);
+        allow list: if isValidRoomId(roomId) && resource.data.to is string;
+
+        allow create: if isValidRoomId(roomId)
+          && isValidId(signalId)
+          && isValidRoomSignal(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+
+        allow update: if false;
+        allow delete: if isValidRoomId(roomId) && isValidId(signalId);
+      }
+
+      match /frames/{frameId} {
+        allow get: if isValidRoomId(roomId) && isValidId(frameId);
+        allow list: if isValidRoomId(roomId) && resource.data.shootId is string;
+
+        allow create: if isValidRoomId(roomId)
+          && isValidId(frameId)
+          && isValidRoomFrame(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+
+        allow update: if false;
+        allow delete: if isValidRoomId(roomId) && isValidId(frameId);
+      }
     }
   }
 }

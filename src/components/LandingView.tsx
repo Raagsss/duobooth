@@ -4,6 +4,7 @@ import { FeedbackSection } from './FeedbackSection';
 import {
   getAudienceLabel,
   getTemplateAudience,
+  getTemplateClickLabel,
   type CustomTemplate,
 } from '../types/booth';
 
@@ -419,7 +420,7 @@ export function LandingView({
                       <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--muted)]">
                         {getAudienceLabel(aud)}
                         <span className="mx-1.5" aria-hidden="true">·</span>
-                        {tpl.slots.length} {tpl.slots.length === 1 ? 'cut' : 'cuts'}
+                        {getTemplateClickLabel(tpl)}
                       </span>
                     </div>
                   </div>

@@ -1,11 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import type { Unsubscribe } from 'firebase/firestore';
 import { BoothView } from './components/BoothView';
 import { Header } from './components/Header';
 import { LandingView } from './components/LandingView';
 import { StudioView } from './components/StudioView';
 import { TemplateManagerModal } from './components/TemplateManagerModal';
 import { useAuth } from './context/AuthContext';
+import {
+  RoomFullError,
+  buildShootId,
+  clearRoomSignalsForPeer,
+  deleteRoomFramesForShoot,
+  deleteRoomSignal,
+  getOrCreatePeerId,
+  joinCloudRoom,
+  leaveCloudRoom,
+  sendRoomSignal,
+  subscribeToCloudRoom,
+  subscribeToRoomFrames,
+  subscribeToRoomSignals,
+  updateCloudRoomFields,
+  uploadRoomFrame,
+  type RoomDocState,
+  type RoomSignalMessage,
+} from './lib/roomSync';
 import { fetchCloudTemplates } from './lib/templateCloud';
 import {
   DEFAULT_STUDIO_OPTIONS,
@@ -13,6 +31,7 @@ import {
   extractRoomCode,
   generateRoomCode,
   getRequiredShotCount,
+  getSlotShotBreakdown,
   getTemplateAudience,
   isTemplateCompatible,
   type CustomTemplate,
@@ -23,18 +42,26 @@ import {
 import { playCountdownTick, playShutterSound } from './utils/audio';
 import { captureMirroredHalfFrame, captureMirroredSoloFrame } from './utils/stripRenderer';
 
-const ICE_CONFIG: RTCConfiguration = {
-  iceServers: [
+function buildIceConfig(): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
-
-interface SignalPayload {
-  type: 'offer' | 'answer' | 'candidate';
-  sdp?: RTCSessionDescriptionInit;
-  candidate?: RTCIceCandidateInit;
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ];
+  const turnUrl = import.meta.env.VITE_TURN_URL;
+  if (typeof turnUrl === 'string' && turnUrl.trim()) {
+    const server: RTCIceServer = { urls: turnUrl.trim() };
+    const turnUser = import.meta.env.VITE_TURN_USERNAME;
+    const turnCred = import.meta.env.VITE_TURN_CREDENTIAL;
+    if (typeof turnUser === 'string' && turnUser.trim()) server.username = turnUser.trim();
+    if (typeof turnCred === 'string' && turnCred.trim()) server.credential = turnCred.trim();
+    iceServers.push(server);
+  }
+  return { iceServers };
 }
+
+const ICE_CONFIG = buildIceConfig();
 
 export default function App() {
   const { isAdmin } = useAuth();
@@ -74,9 +101,13 @@ export default function App() {
   const [customTemplates, setCustomTemplates] = useState<CustomTemplate[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
 
-  // Refs for socket/WebRTC callbacks (prevents stale closures)
-  const socketRef = useRef<Socket | null>(null);
+  // Refs for Firestore room & WebRTC callbacks (prevents stale closures)
+  const myPeerIdRef = useRef<string>(getOrCreatePeerId());
+  const partnerIdRef = useRef<string>('');
+  const roleRef = useRef<PeerRole>('host');
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const iceRestartTriedRef = useRef(false);
+  const makingOfferRef = useRef(false);
   const localStreamRef = useRef<MediaStream | null>(null);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const localFramesRef = useRef<(string | undefined)[]>([]);
@@ -88,9 +119,17 @@ export default function App() {
   const customTemplatesRef = useRef<CustomTemplate[]>(customTemplates);
   const isSoloRef = useRef(isSolo);
   const viewRef = useRef<ViewMode>(view);
+  const syncedTotalShotsRef = useRef(syncedTotalShots);
+  const syncedTemplateLabelRef = useRef(syncedTemplateLabel);
+  const timerSecondsRef = useRef<3 | 5>(timerSeconds);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const soloTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const soloActiveRef = useRef(false);
+  const shootTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shootActiveRef = useRef(false);
+  const activeShootIdRef = useRef<string>('');
+  const lastRetakeSeqRef = useRef<number>(0);
+  const roomUnsubRef = useRef<Unsubscribe | null>(null);
+  const signalsUnsubRef = useRef<Unsubscribe | null>(null);
+  const framesUnsubRef = useRef<Unsubscribe | null>(null);
 
   useEffect(() => {
     studioOptionsRef.current = studioOptions;
@@ -107,6 +146,22 @@ export default function App() {
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
+
+  useEffect(() => {
+    roleRef.current = role;
+  }, [role]);
+
+  useEffect(() => {
+    syncedTotalShotsRef.current = syncedTotalShots;
+  }, [syncedTotalShots]);
+
+  useEffect(() => {
+    syncedTemplateLabelRef.current = syncedTemplateLabel;
+  }, [syncedTemplateLabel]);
+
+  useEffect(() => {
+    timerSecondsRef.current = timerSeconds;
+  }, [timerSeconds]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -130,6 +185,21 @@ export default function App() {
     return url.toString();
   }, [roomId]);
 
+  const detachRoomListeners = useCallback(() => {
+    if (roomUnsubRef.current) {
+      roomUnsubRef.current();
+      roomUnsubRef.current = null;
+    }
+    if (signalsUnsubRef.current) {
+      signalsUnsubRef.current();
+      signalsUnsubRef.current = null;
+    }
+    if (framesUnsubRef.current) {
+      framesUnsubRef.current();
+      framesUnsubRef.current = null;
+    }
+  }, []);
+
   const closePeerConnection = useCallback(() => {
     if (pcRef.current) {
       pcRef.current.ontrack = null;
@@ -139,6 +209,8 @@ export default function App() {
       pcRef.current = null;
     }
     pendingCandidatesRef.current = [];
+    iceRestartTriedRef.current = false;
+    makingOfferRef.current = false;
     setRemoteStream(null);
     setPartnerConnected(false);
   }, []);
@@ -154,6 +226,31 @@ export default function App() {
     });
   }, []);
 
+  const sendOfferWith = useCallback(
+    async (pc: RTCPeerConnection, opts?: { iceRestart?: boolean }) => {
+      const activeRoom = roomIdRef.current;
+      const partnerId = partnerIdRef.current;
+      if (!activeRoom || !partnerId || makingOfferRef.current) return;
+      makingOfferRef.current = true;
+      try {
+        const offer = await pc.createOffer(opts);
+        if (pc.signalingState !== 'stable') return;
+        await pc.setLocalDescription(offer);
+        if (pc.localDescription) {
+          await sendRoomSignal(activeRoom, myPeerIdRef.current, partnerId, 'offer', {
+            type: pc.localDescription.type,
+            sdp: pc.localDescription.sdp,
+          });
+        }
+      } catch {
+        // Ignore transient offer race; polite/impolite flow resolves cleanly
+      } finally {
+        makingOfferRef.current = false;
+      }
+    },
+    []
+  );
+
   const createPeerConnection = useCallback(() => {
     closePeerConnection();
     const pc = new RTCPeerConnection(ICE_CONFIG);
@@ -162,30 +259,43 @@ export default function App() {
     attachLocalTracks(pc, localStreamRef.current);
 
     pc.ontrack = (event) => {
-      const incoming = event.streams[0];
-      if (incoming) {
-        setRemoteStream(incoming);
-        setPartnerConnected(true);
-      }
+      const incoming = event.streams[0] ?? new MediaStream([event.track]);
+      setRemoteStream(incoming);
+      setPartnerConnected(true);
+      iceRestartTriedRef.current = false;
     };
 
     pc.onicecandidate = (event) => {
-      if (event.candidate && socketRef.current) {
-        socketRef.current.emit('signal', {
-          type: 'candidate',
-          candidate: event.candidate.toJSON(),
-        });
+      const activeRoom = roomIdRef.current;
+      const partnerId = partnerIdRef.current;
+      if (event.candidate && activeRoom && partnerId) {
+        void sendRoomSignal(
+          activeRoom,
+          myPeerIdRef.current,
+          partnerId,
+          'candidate',
+          event.candidate.toJSON()
+        );
       }
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      if (pc.connectionState === 'connected') {
+        setPartnerConnected(true);
+        iceRestartTriedRef.current = false;
+      } else if (pc.connectionState === 'failed') {
+        setPartnerConnected(false);
+        if (roleRef.current === 'host' && !iceRestartTriedRef.current) {
+          iceRestartTriedRef.current = true;
+          void sendOfferWith(pc, { iceRestart: true });
+        }
+      } else if (pc.connectionState === 'closed') {
         setPartnerConnected(false);
       }
     };
 
     return pc;
-  }, [attachLocalTracks, closePeerConnection]);
+  }, [attachLocalTracks, closePeerConnection, sendOfferWith]);
 
   const initCamera = useCallback(async (): Promise<MediaStream | null> => {
     if (localStreamRef.current) {
@@ -212,17 +322,11 @@ export default function App() {
       setLocalStream(stream);
       setCameraError(null);
 
-      // If a peer connection is already open (e.g. user retried camera inside room), attach & renegotiate
+      // If already paired inside a room (e.g. user retried camera), attach & renegotiate
       const pc = pcRef.current;
-      if (pc && socketRef.current) {
+      if (pc && roomIdRef.current && partnerIdRef.current) {
         attachLocalTracks(pc, stream);
-        try {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          socketRef.current.emit('signal', { type: 'offer', sdp: pc.localDescription });
-        } catch {
-          // Safe to ignore if negotiation is already in progress
-        }
+        void sendOfferWith(pc);
       }
 
       return stream;
@@ -232,7 +336,7 @@ export default function App() {
       );
       return null;
     }
-  }, [attachLocalTracks]);
+  }, [attachLocalTracks, sendOfferWith]);
 
   const checkAllFramesReady = useCallback(() => {
     const needed = expectedShotsRef.current;
@@ -240,25 +344,39 @@ export default function App() {
     const partnerCount = partnerFramesRef.current.filter(Boolean).length;
 
     if (localCount === needed && partnerCount === needed) {
+      const finishedShootId = activeShootIdRef.current;
+      const activeRoom = roomIdRef.current;
+      if (framesUnsubRef.current) {
+        framesUnsubRef.current();
+        framesUnsubRef.current = null;
+      }
+      shootActiveRef.current = false;
       setLocalFrames(localFramesRef.current.slice(0, needed) as string[]);
       setPartnerFrames(partnerFramesRef.current.slice(0, needed) as string[]);
       setShooting(false);
       setDeveloping(false);
       setCountdown(null);
       setView('studio');
+      if (activeRoom && finishedShootId && roleRef.current === 'host') {
+        void deleteRoomFramesForShoot(activeRoom, finishedShootId);
+      }
     }
   }, []);
 
-  const clearSoloTimer = useCallback(() => {
-    soloActiveRef.current = false;
-    if (soloTimerRef.current) {
-      clearTimeout(soloTimerRef.current);
-      soloTimerRef.current = null;
+  const clearShootTimer = useCallback(() => {
+    shootActiveRef.current = false;
+    if (shootTimerRef.current) {
+      clearTimeout(shootTimerRef.current);
+      shootTimerRef.current = null;
     }
   }, []);
 
   const resetShootState = useCallback(() => {
-    clearSoloTimer();
+    clearShootTimer();
+    if (framesUnsubRef.current) {
+      framesUnsubRef.current();
+      framesUnsubRef.current = null;
+    }
     localFramesRef.current = [];
     partnerFramesRef.current = [];
     setLocalFrames([]);
@@ -267,7 +385,7 @@ export default function App() {
     setDeveloping(false);
     setCountdown(null);
     setShotIndex(0);
-  }, [clearSoloTimer]);
+  }, [clearShootTimer]);
 
   const updateUrlRoom = useCallback((code: string | null) => {
     const url = new URL(window.location.href);
@@ -278,6 +396,224 @@ export default function App() {
     window.history.replaceState({}, '', url.toString());
   }, []);
 
+  const startSynchronizedDuoShoot = useCallback(
+    (roomCode: string, shootId: string, totalShots: number, startSeconds: 3 | 5, shootStartedAt: number) => {
+      const resolved = Math.max(1, Math.min(12, Math.round(totalShots || TOTAL_SHOTS)));
+      activeShootIdRef.current = shootId;
+      expectedShotsRef.current = resolved;
+      setSyncedTotalShots(resolved);
+      clearShootTimer();
+      if (framesUnsubRef.current) {
+        framesUnsubRef.current();
+        framesUnsubRef.current = null;
+      }
+      localFramesRef.current = [];
+      partnerFramesRef.current = [];
+      setLocalFrames([]);
+      setPartnerFrames([]);
+      setShooting(true);
+      setDeveloping(false);
+      setCountdown(null);
+      setShotIndex(0);
+      shootActiveRef.current = true;
+
+      framesUnsubRef.current = subscribeToRoomFrames(
+        roomCode,
+        shootId,
+        myPeerIdRef.current,
+        (idx, dataUrl) => {
+          if (activeShootIdRef.current !== shootId) return;
+          partnerFramesRef.current[idx] = dataUrl;
+          checkAllFramesReady();
+        }
+      );
+
+      let currentIdx = 0;
+
+      const runShot = () => {
+        if (!shootActiveRef.current || activeShootIdRef.current !== shootId) return;
+        let secondsLeft = startSeconds;
+
+        const tick = () => {
+          if (!shootActiveRef.current || activeShootIdRef.current !== shootId) return;
+          if (secondsLeft > 0) {
+            setShotIndex(currentIdx);
+            setCountdown(secondsLeft);
+            playCountdownTick(secondsLeft, mutedRef.current);
+            secondsLeft -= 1;
+            shootTimerRef.current = setTimeout(tick, 1000);
+          } else {
+            setCountdown(null);
+            setFlashKey((prev) => prev + 1);
+            playShutterSound(mutedRef.current);
+
+            const localVideo = document.querySelector('video[data-role="local"]') as HTMLVideoElement | null;
+            const dataUrl = captureMirroredHalfFrame(localVideo);
+            if (dataUrl) {
+              localFramesRef.current[currentIdx] = dataUrl;
+              void uploadRoomFrame(roomCode, shootId, myPeerIdRef.current, currentIdx, dataUrl);
+              checkAllFramesReady();
+            }
+
+            currentIdx += 1;
+            if (currentIdx < resolved) {
+              shootTimerRef.current = setTimeout(runShot, 1300);
+            } else {
+              setCountdown(null);
+              setDeveloping(true);
+              checkAllFramesReady();
+            }
+          }
+        };
+
+        tick();
+      };
+
+      const startDelay = Math.max(0, Math.min(2000, shootStartedAt - Date.now()));
+      shootTimerRef.current = setTimeout(runShot, startDelay);
+    },
+    [checkAllFramesReady, clearShootTimer]
+  );
+
+  const handleIncomingSignal = useCallback(
+    async (roomCode: string, signal: RoomSignalMessage) => {
+      void deleteRoomSignal(roomCode, signal.id);
+      if (roomIdRef.current !== roomCode || !signal.from) return;
+      if (!partnerIdRef.current) {
+        partnerIdRef.current = signal.from;
+      } else if (signal.from !== partnerIdRef.current) {
+        return;
+      }
+
+      try {
+        const pc = pcRef.current ?? createPeerConnection();
+
+        if (signal.type === 'offer') {
+          const offer = signal.payload as RTCSessionDescriptionInit;
+          const isPolite = roleRef.current === 'guest';
+          const offerCollision = makingOfferRef.current || pc.signalingState !== 'stable';
+          if (offerCollision && !isPolite) {
+            return;
+          }
+          if (offerCollision && isPolite) {
+            await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+          }
+          await pc.setRemoteDescription(new RTCSessionDescription(offer));
+          for (const candidate of pendingCandidatesRef.current) {
+            await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+          }
+          pendingCandidatesRef.current = [];
+
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          if (pc.localDescription) {
+            await sendRoomSignal(roomCode, myPeerIdRef.current, signal.from, 'answer', {
+              type: pc.localDescription.type,
+              sdp: pc.localDescription.sdp,
+            });
+          }
+        } else if (signal.type === 'answer') {
+          if (pc.signalingState !== 'have-local-offer') return;
+          const answer = signal.payload as RTCSessionDescriptionInit;
+          await pc.setRemoteDescription(new RTCSessionDescription(answer));
+          for (const candidate of pendingCandidatesRef.current) {
+            await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+          }
+          pendingCandidatesRef.current = [];
+        } else if (signal.type === 'candidate') {
+          const cand = signal.payload as RTCIceCandidateInit;
+          if (pc.remoteDescription) {
+            await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          } else {
+            pendingCandidatesRef.current.push(cand);
+          }
+        }
+      } catch (err) {
+        console.error('WebRTC signaling error:', err);
+      }
+    },
+    [createPeerConnection]
+  );
+
+  const handleRoomSnapshot = useCallback(
+    (roomCode: string, state: RoomDocState | null) => {
+      if (roomIdRef.current !== roomCode || !state) return;
+
+      const myId = myPeerIdRef.current;
+      const nextRole: PeerRole = state.hostId === myId ? 'host' : 'guest';
+      const nextPartnerId = nextRole === 'host' ? state.guestId || '' : state.hostId || '';
+
+      roleRef.current = nextRole;
+      setRole(nextRole);
+      setSwapped(Boolean(state.swapped));
+      if (state.timerSeconds === 3 || state.timerSeconds === 5) {
+        setTimerSeconds(state.timerSeconds);
+      }
+      if (typeof state.totalShots === 'number' && state.totalShots >= 1) {
+        const clamped = Math.max(1, Math.min(12, Math.round(state.totalShots)));
+        setSyncedTotalShots(clamped);
+        expectedShotsRef.current = clamped;
+      }
+      if (typeof state.templateLabel === 'string' && state.templateLabel.trim()) {
+        setSyncedTemplateLabel(state.templateLabel.trim());
+      }
+
+      // Partner presence transitions
+      if (nextPartnerId && nextPartnerId !== partnerIdRef.current) {
+        partnerIdRef.current = nextPartnerId;
+        const pc = createPeerConnection();
+        if (nextRole === 'host') {
+          void sendOfferWith(pc);
+        }
+      } else if (!nextPartnerId && partnerIdRef.current) {
+        partnerIdRef.current = '';
+        activeShootIdRef.current = '';
+        closePeerConnection();
+        resetShootState();
+        roleRef.current = 'host';
+        setRole('host');
+        viewRef.current = 'booth';
+        setView('booth');
+      }
+
+      // Sync retake
+      if (typeof state.retakeSeq === 'number' && state.retakeSeq > lastRetakeSeqRef.current) {
+        lastRetakeSeqRef.current = state.retakeSeq;
+        activeShootIdRef.current = '';
+        resetShootState();
+        viewRef.current = 'booth';
+        setView('booth');
+      }
+
+      // Sync countdown shoot
+      if (
+        state.shootStatus === 'shooting' &&
+        state.shootId &&
+        state.shootId !== activeShootIdRef.current
+      ) {
+        startSynchronizedDuoShoot(
+          roomCode,
+          state.shootId,
+          state.shootTotalShots || state.totalShots,
+          state.shootTimerSeconds === 5 ? 5 : 3,
+          state.shootStartedAt || Date.now()
+        );
+      }
+    },
+    [closePeerConnection, createPeerConnection, resetShootState, sendOfferWith, startSynchronizedDuoShoot]
+  );
+
+  const leaveActiveCloudRoom = useCallback(() => {
+    const prevRoom = roomIdRef.current;
+    detachRoomListeners();
+    partnerIdRef.current = '';
+    activeShootIdRef.current = '';
+    if (prevRoom) {
+      void clearRoomSignalsForPeer(prevRoom, myPeerIdRef.current);
+      void leaveCloudRoom(prevRoom, myPeerIdRef.current);
+    }
+  }, [detachRoomListeners]);
+
   const enterRoom = useCallback(
     async (rawCode: string) => {
       const cleanCode = extractRoomCode(rawCode);
@@ -287,6 +623,8 @@ export default function App() {
       }
 
       // Ensure the selected custom template is compatible with Duo mode
+      let initialShots = syncedTotalShotsRef.current || TOTAL_SHOTS;
+      let initialLabel = syncedTemplateLabelRef.current || 'Standard Strip';
       const currentOpts = studioOptionsRef.current;
       if (currentOpts.layout === 'custom' && currentOpts.customTemplateId) {
         const selectedTpl = customTemplatesRef.current.find((t) => t.id === currentOpts.customTemplateId);
@@ -300,10 +638,8 @@ export default function App() {
             };
             studioOptionsRef.current = nextOpts;
             setStudioOptions(nextOpts);
-            const shots = Math.max(1, Math.min(12, fallbackTpl.slots.length || TOTAL_SHOTS));
-            expectedShotsRef.current = shots;
-            setSyncedTotalShots(shots);
-            setSyncedTemplateLabel(fallbackTpl.name);
+            initialShots = getSlotShotBreakdown(fallbackTpl.slots).duoClicks || TOTAL_SHOTS;
+            initialLabel = fallbackTpl.name;
           } else {
             const nextOpts: StudioOptions = {
               ...currentOpts,
@@ -312,16 +648,28 @@ export default function App() {
             };
             studioOptionsRef.current = nextOpts;
             setStudioOptions(nextOpts);
-            const shots = getRequiredShotCount(nextOpts, null);
-            expectedShotsRef.current = shots;
-            setSyncedTotalShots(shots);
-            setSyncedTemplateLabel('Standard Strip');
+            initialShots = getRequiredShotCount(nextOpts, null, false);
+            initialLabel = 'Standard Strip';
           }
+        } else if (selectedTpl) {
+          initialShots = getSlotShotBreakdown(selectedTpl.slots).duoClicks || TOTAL_SHOTS;
+          initialLabel = selectedTpl.name;
         }
       }
 
-      setRoomError(null);
+      if (roomIdRef.current && roomIdRef.current !== cleanCode) {
+        leaveActiveCloudRoom();
+      } else {
+        detachRoomListeners();
+      }
+      closePeerConnection();
       resetShootState();
+      partnerIdRef.current = '';
+      activeShootIdRef.current = '';
+      expectedShotsRef.current = initialShots;
+      setSyncedTotalShots(initialShots);
+      setSyncedTemplateLabel(initialLabel);
+      setRoomError(null);
       isSoloRef.current = false;
       setIsSolo(false);
       setRoomId(cleanCode);
@@ -330,238 +678,109 @@ export default function App() {
       viewRef.current = 'booth';
       setView('booth');
 
-      // Start camera (non-blocking if denied so user still sees waiting room & retry button)
-      await initCamera();
-      socketRef.current?.emit('join-room', cleanCode);
-    },
-    [initCamera, resetShootState, updateUrlRoom]
-  );
+      const myId = myPeerIdRef.current;
 
-  // Initialize Socket.IO once
-  useEffect(() => {
-    const socket = io({
-      transports: ['websocket', 'polling'],
-    });
-    socketRef.current = socket;
-
-    socket.on('connect', () => {
-      if (roomIdRef.current) {
-        socket.emit('join-room', roomIdRef.current);
-      }
-    });
-
-    socket.on(
-      'room-joined',
-      (payload: {
-        roomId: string;
-        role: PeerRole;
-        swapped: boolean;
-        timerSeconds?: 3 | 5;
-        totalShots?: number;
-        templateLabel?: string;
-      }) => {
-        setRoomId(payload.roomId);
-        roomIdRef.current = payload.roomId;
-        setRole(payload.role);
-        setSwapped(Boolean(payload.swapped));
-        if (payload.timerSeconds === 3 || payload.timerSeconds === 5) {
-          setTimerSeconds(payload.timerSeconds);
-        }
-        const hostOptions = studioOptionsRef.current;
-        const hostSelectedTpl =
-          payload.role === 'host' && hostOptions.layout === 'custom' && hostOptions.customTemplateId
-            ? customTemplatesRef.current.find((t) => t.id === hostOptions.customTemplateId) ?? null
-            : null;
-
-        if (hostSelectedTpl && hostSelectedTpl.slots.length > 0) {
-          const tplShots = Math.max(1, Math.min(12, hostSelectedTpl.slots.length));
-          setSyncedTotalShots(tplShots);
-          expectedShotsRef.current = tplShots;
-          setSyncedTemplateLabel(hostSelectedTpl.name);
-          socket.emit('sync-shots', { totalShots: tplShots, label: hostSelectedTpl.name });
-        } else {
-          if (typeof payload.totalShots === 'number' && payload.totalShots >= 1) {
-            const clamped = Math.max(1, Math.min(12, Math.round(payload.totalShots)));
-            setSyncedTotalShots(clamped);
-            expectedShotsRef.current = clamped;
-          }
-          if (typeof payload.templateLabel === 'string' && payload.templateLabel.trim()) {
-            setSyncedTemplateLabel(payload.templateLabel.trim());
-          }
-        }
-        setRoomError(null);
-      }
-    );
-
-    socket.on('room-error', (payload: { message?: string }) => {
-      setRoomError(payload?.message || 'Unable to join room.');
-      setView('landing');
-      setRoomId(null);
-      roomIdRef.current = null;
-      updateUrlRoom(null);
-    });
-
-    socket.on('room-full', () => {
-      closePeerConnection();
-      setRoomError('That booth room already has two people inside. Create a new room instead.');
-      setView('landing');
-      setRoomId(null);
-      roomIdRef.current = null;
-      updateUrlRoom(null);
-    });
-
-    socket.on('peer-ready', async ({ initiator }: { initiator: boolean }) => {
-      const pc = createPeerConnection();
-      if (initiator) {
-        try {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          socket.emit('signal', { type: 'offer', sdp: pc.localDescription });
-        } catch (err) {
-          console.error('WebRTC offer failed:', err);
-        }
-      }
-    });
-
-    socket.on('signal', async (payload: SignalPayload) => {
       try {
-        const pc = pcRef.current ?? createPeerConnection();
+        // Start camera & claim room seat in parallel so tracks are attached before signaling
+        const [, joined] = await Promise.all([
+          initCamera(),
+          joinCloudRoom(cleanCode, myId, {
+            timerSeconds: timerSecondsRef.current,
+            totalShots: initialShots,
+            templateLabel: initialLabel,
+          }),
+        ]);
 
-        if (payload.type === 'offer' && payload.sdp) {
-          await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-          for (const candidate of pendingCandidatesRef.current) {
-            await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
-          }
-          pendingCandidatesRef.current = [];
+        if (roomIdRef.current !== cleanCode) {
+          void leaveCloudRoom(cleanCode, myId);
+          return;
+        }
 
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          socket.emit('signal', { type: 'answer', sdp: pc.localDescription });
-        } else if (payload.type === 'answer' && payload.sdp) {
-          await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-          for (const candidate of pendingCandidatesRef.current) {
-            await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+        roleRef.current = joined.role;
+        setRole(joined.role);
+        setSwapped(Boolean(joined.state.swapped));
+        setTimerSeconds(joined.state.timerSeconds === 5 ? 5 : 3);
+        setSyncedTotalShots(joined.state.totalShots);
+        expectedShotsRef.current = joined.state.totalShots;
+        setSyncedTemplateLabel(joined.state.templateLabel);
+        lastRetakeSeqRef.current = joined.state.retakeSeq || 0;
+
+        signalsUnsubRef.current = subscribeToRoomSignals(cleanCode, myId, (sig) => {
+          void handleIncomingSignal(cleanCode, sig);
+        });
+
+        roomUnsubRef.current = subscribeToCloudRoom(
+          cleanCode,
+          (state) => handleRoomSnapshot(cleanCode, state),
+          () => {
+            setRoomError('Lost connection to the room service. Please try rejoining.');
           }
-          pendingCandidatesRef.current = [];
-        } else if (payload.type === 'candidate' && payload.candidate) {
-          if (pc.remoteDescription) {
-            await pc.addIceCandidate(new RTCIceCandidate(payload.candidate)).catch(() => {});
-          } else {
-            pendingCandidatesRef.current.push(payload.candidate);
+        );
+
+        if (joined.partnerId) {
+          partnerIdRef.current = joined.partnerId;
+          const pc = createPeerConnection();
+          if (joined.role === 'host') {
+            void sendOfferWith(pc);
           }
         }
       } catch (err) {
-        console.error('WebRTC signaling error:', err);
-      }
-    });
-
-    socket.on('peer-left', () => {
-      closePeerConnection();
-      resetShootState();
-      setRole('host');
-      setView('booth');
-    });
-
-    socket.on('sync-swap', (nextSwapped: boolean) => {
-      setSwapped(Boolean(nextSwapped));
-    });
-
-    socket.on('sync-timer', (nextTimer: number) => {
-      setTimerSeconds(nextTimer === 5 ? 5 : 3);
-    });
-
-    socket.on(
-      'sync-shots',
-      ({ totalShots: nextShots, templateLabel }: { totalShots?: number; templateLabel?: string }) => {
-        if (typeof nextShots === 'number' && nextShots >= 1) {
-          const clamped = Math.max(1, Math.min(12, Math.round(nextShots)));
-          setSyncedTotalShots(clamped);
-          expectedShotsRef.current = clamped;
-        }
-        if (typeof templateLabel === 'string' && templateLabel.trim()) {
-          setSyncedTemplateLabel(templateLabel.trim());
+        detachRoomListeners();
+        closePeerConnection();
+        roomIdRef.current = null;
+        setRoomId(null);
+        updateUrlRoom(null);
+        viewRef.current = 'landing';
+        setView('landing');
+        if (err instanceof RoomFullError) {
+          setRoomError(err.message);
+        } else {
+          setRoomError('Could not connect to the booth room right now. Please try again.');
         }
       }
-    );
+    },
+    [
+      closePeerConnection,
+      createPeerConnection,
+      detachRoomListeners,
+      handleIncomingSignal,
+      handleRoomSnapshot,
+      initCamera,
+      leaveActiveCloudRoom,
+      resetShootState,
+      sendOfferWith,
+      updateUrlRoom,
+    ]
+  );
 
-    socket.on('shoot-started', ({ totalShots }: { totalShots: number }) => {
-      const resolved = Math.max(1, Math.min(12, Math.round(totalShots || TOTAL_SHOTS)));
-      expectedShotsRef.current = resolved;
-      setSyncedTotalShots(resolved);
-      localFramesRef.current = [];
-      partnerFramesRef.current = [];
-      setLocalFrames([]);
-      setPartnerFrames([]);
-      setShooting(true);
-      setDeveloping(false);
-      setCountdown(null);
-      setShotIndex(0);
-    });
-
-    socket.on(
-      'shot-countdown',
-      ({
-        shotIndex: currentIdx,
-        secondsLeft,
-      }: {
-        shotIndex: number;
-        totalShots: number;
-        secondsLeft: number;
-      }) => {
-        setShotIndex(currentIdx);
-        setCountdown(secondsLeft);
-        playCountdownTick(secondsLeft, mutedRef.current);
+  // Release room seat cleanly on tab close / reload
+  useEffect(() => {
+    const onExit = () => {
+      const activeRoom = roomIdRef.current;
+      if (activeRoom) {
+        void leaveCloudRoom(activeRoom, myPeerIdRef.current);
       }
-    );
-
-    socket.on('shot-snap', ({ shotIndex: currentIdx }: { shotIndex: number }) => {
-      setCountdown(null);
-      setFlashKey((prev) => prev + 1);
-      playShutterSound(mutedRef.current);
-
-      const localVideo = document.querySelector('video[data-role="local"]') as HTMLVideoElement | null;
-      const dataUrl = captureMirroredHalfFrame(localVideo);
-
-      if (dataUrl) {
-        localFramesRef.current[currentIdx] = dataUrl;
-        socket.emit('photo-frame', { shotIndex: currentIdx, dataUrl });
-        checkAllFramesReady();
-      }
-    });
-
-    socket.on('partner-frame', ({ shotIndex: currentIdx, dataUrl }: { shotIndex: number; dataUrl: string }) => {
-      partnerFramesRef.current[currentIdx] = dataUrl;
-      checkAllFramesReady();
-    });
-
-    socket.on('shoot-complete', () => {
-      setCountdown(null);
-      setDeveloping(true);
-      checkAllFramesReady();
-    });
-
-    socket.on('retake-session', () => {
-      resetShootState();
-      setView('booth');
-    });
-
-    return () => {
-      closePeerConnection();
-      socket.disconnect();
-      socketRef.current = null;
-      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
-      clearSoloTimer();
     };
-  }, [checkAllFramesReady, clearSoloTimer, closePeerConnection, createPeerConnection, resetShootState, updateUrlRoom]);
+    window.addEventListener('pagehide', onExit);
+    window.addEventListener('beforeunload', onExit);
+    return () => {
+      window.removeEventListener('pagehide', onExit);
+      window.removeEventListener('beforeunload', onExit);
+      detachRoomListeners();
+      closePeerConnection();
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+      clearShootTimer();
+    };
+  }, [clearShootTimer, closePeerConnection, detachRoomListeners]);
 
   // Boot: auto-join if ?room= is present, otherwise preview local camera
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initialRoom = params.get('room');
     if (initialRoom) {
-      enterRoom(initialRoom);
+      void enterRoom(initialRoom);
     } else {
-      initCamera();
+      void initCamera();
     }
 
     return () => {
@@ -575,12 +794,12 @@ export default function App() {
   }, []);
 
   const handleCreateRoom = () => {
-    enterRoom(generateRoomCode());
+    void enterRoom(generateRoomCode());
   };
 
   const enterSolo = useCallback(
     async (overrideTpl?: CustomTemplate) => {
-      socketRef.current?.emit('leave-room');
+      leaveActiveCloudRoom();
       closePeerConnection();
       resetShootState();
       setRoomId(null);
@@ -608,8 +827,8 @@ export default function App() {
       }
 
       const nextShots = targetTpl
-        ? Math.max(1, Math.min(12, targetTpl.slots.length || TOTAL_SHOTS))
-        : getRequiredShotCount(studioOptionsRef.current, null);
+        ? getSlotShotBreakdown(targetTpl.slots).soloClicks || TOTAL_SHOTS
+        : getRequiredShotCount(studioOptionsRef.current, null, true);
       expectedShotsRef.current = nextShots;
       setSyncedTotalShots(nextShots);
       setSyncedTemplateLabel(targetTpl?.name ?? 'Standard Strip');
@@ -620,7 +839,7 @@ export default function App() {
       setView('booth');
       await initCamera();
     },
-    [closePeerConnection, initCamera, resetShootState, updateUrlRoom]
+    [closePeerConnection, initCamera, leaveActiveCloudRoom, resetShootState, updateUrlRoom]
   );
 
   const handleStartSolo = useCallback(() => {
@@ -628,13 +847,14 @@ export default function App() {
   }, [enterSolo]);
 
   const handleLeaveRoom = () => {
-    socketRef.current?.emit('leave-room');
+    leaveActiveCloudRoom();
     closePeerConnection();
     resetShootState();
     isSoloRef.current = false;
     setIsSolo(false);
     setRoomId(null);
     roomIdRef.current = null;
+    roleRef.current = 'host';
     setRole('host');
     setSwapped(false);
     setRoomError(null);
@@ -673,13 +893,19 @@ export default function App() {
   };
 
   const handleSwapSides = () => {
-    socketRef.current?.emit('sync-swap', !swapped);
+    const next = !swapped;
+    setSwapped(next);
+    if (roomIdRef.current) {
+      void updateCloudRoomFields(roomIdRef.current, { swapped: next });
+    }
   };
 
   const handleToggleTimer = () => {
     const next: 3 | 5 = timerSeconds === 3 ? 5 : 3;
     setTimerSeconds(next);
-    socketRef.current?.emit('sync-timer', next);
+    if (roomIdRef.current) {
+      void updateCloudRoomFields(roomIdRef.current, { timerSeconds: next });
+    }
   };
 
   const activeCustomTemplate = useMemo(
@@ -691,8 +917,8 @@ export default function App() {
   );
 
   const selectedTemplateShots = useMemo(
-    () => getRequiredShotCount(studioOptions, activeCustomTemplate),
-    [studioOptions, activeCustomTemplate]
+    () => getRequiredShotCount(studioOptions, activeCustomTemplate, isSolo),
+    [studioOptions, activeCustomTemplate, isSolo]
   );
 
   const runSoloShoot = useCallback(() => {
@@ -702,7 +928,7 @@ export default function App() {
 
     expectedShotsRef.current = total;
     setSyncedTotalShots(total);
-    clearSoloTimer();
+    clearShootTimer();
     localFramesRef.current = [];
     partnerFramesRef.current = [];
     setLocalFrames([]);
@@ -711,22 +937,22 @@ export default function App() {
     setDeveloping(false);
     setCountdown(null);
     setShotIndex(0);
-    soloActiveRef.current = true;
+    shootActiveRef.current = true;
 
     let currentIdx = 0;
 
     const runShot = () => {
-      if (!soloActiveRef.current) return;
+      if (!shootActiveRef.current) return;
       let secondsLeft = startSeconds;
 
       const tick = () => {
-        if (!soloActiveRef.current) return;
+        if (!shootActiveRef.current) return;
         if (secondsLeft > 0) {
           setShotIndex(currentIdx);
           setCountdown(secondsLeft);
           playCountdownTick(secondsLeft, mutedRef.current);
           secondsLeft -= 1;
-          soloTimerRef.current = setTimeout(tick, 1000);
+          shootTimerRef.current = setTimeout(tick, 1000);
         } else {
           setCountdown(null);
           setFlashKey((prev) => prev + 1);
@@ -740,18 +966,18 @@ export default function App() {
 
           currentIdx += 1;
           if (currentIdx < total) {
-            soloTimerRef.current = setTimeout(runShot, 1300);
+            shootTimerRef.current = setTimeout(runShot, 1300);
           } else {
             setShooting(false);
             setDeveloping(true);
-            soloTimerRef.current = setTimeout(() => {
-              if (!soloActiveRef.current) return;
+            shootTimerRef.current = setTimeout(() => {
+              if (!shootActiveRef.current) return;
               const captured = localFramesRef.current.filter(Boolean) as string[];
               setLocalFrames(captured);
               setPartnerFrames([]);
               setDeveloping(false);
               setCountdown(null);
-              soloActiveRef.current = false;
+              shootActiveRef.current = false;
               setView('studio');
             }, 600);
           }
@@ -762,17 +988,24 @@ export default function App() {
     };
 
     runShot();
-  }, [clearSoloTimer, developing, selectedTemplateShots, shooting, timerSeconds]);
+  }, [clearShootTimer, developing, selectedTemplateShots, shooting, timerSeconds]);
 
   const handleStartShoot = () => {
     if (isSolo) {
       runSoloShoot();
       return;
     }
-    if (!partnerConnected || shooting || developing) return;
-    socketRef.current?.emit('start-shoot', {
-      timerSeconds,
-      totalShots: syncedTotalShots || selectedTemplateShots,
+    const activeRoom = roomIdRef.current;
+    if (!activeRoom || !partnerConnected || shooting || developing) return;
+    const totalShots = Math.max(1, Math.min(12, syncedTotalShots || selectedTemplateShots));
+    const shootId = buildShootId();
+    const shootStartedAt = Date.now() + 900;
+    void updateCloudRoomFields(activeRoom, {
+      shootId,
+      shootStatus: 'shooting',
+      shootStartedAt,
+      shootTotalShots: totalShots,
+      shootTimerSeconds: timerSeconds,
     });
   };
 
@@ -782,7 +1015,24 @@ export default function App() {
       setView('booth');
       return;
     }
-    socketRef.current?.emit('retake-session');
+    const activeRoom = roomIdRef.current;
+    const oldShoot = activeShootIdRef.current;
+    activeShootIdRef.current = '';
+    resetShootState();
+    setView('booth');
+    if (activeRoom) {
+      const nextRetakeSeq = lastRetakeSeqRef.current + 1;
+      lastRetakeSeqRef.current = nextRetakeSeq;
+      if (oldShoot) {
+        void deleteRoomFramesForShoot(activeRoom, oldShoot);
+      }
+      void updateCloudRoomFields(activeRoom, {
+        shootId: '',
+        shootStatus: 'retake',
+        shootStartedAt: 0,
+        retakeSeq: nextRetakeSeq,
+      });
+    }
   };
 
   const fetchCustomTemplates = useCallback(async () => {
@@ -811,16 +1061,24 @@ export default function App() {
           : undefined;
 
       if (stillValid) {
-        const shots = Math.max(1, Math.min(12, stillValid.slots.length || TOTAL_SHOTS));
+        const useSoloCount = enforceMode
+          ? activeIsSolo
+          : getTemplateAudience(stillValid) === 'solo';
+        const { duoClicks, soloClicks } = getSlotShotBreakdown(stillValid.slots);
+        const shots = (useSoloCount ? soloClicks : duoClicks) || TOTAL_SHOTS;
         expectedShotsRef.current = shots;
         setSyncedTotalShots(shots);
         setSyncedTemplateLabel(stillValid.name);
         if (roomIdRef.current) {
-          socketRef.current?.emit('sync-shots', { totalShots: shots, label: stillValid.name });
+          void updateCloudRoomFields(roomIdRef.current, { totalShots: shots, templateLabel: stillValid.name });
         }
       } else if (pool.length > 0) {
         const first = pool[0];
-        const shots = Math.max(1, Math.min(12, first.slots.length || TOTAL_SHOTS));
+        const useSoloCount = enforceMode
+          ? activeIsSolo
+          : getTemplateAudience(first) === 'solo';
+        const { duoClicks, soloClicks } = getSlotShotBreakdown(first.slots);
+        const shots = (useSoloCount ? soloClicks : duoClicks) || TOTAL_SHOTS;
         expectedShotsRef.current = shots;
         setSyncedTotalShots(shots);
         setSyncedTemplateLabel(first.name);
@@ -832,7 +1090,7 @@ export default function App() {
         studioOptionsRef.current = nextOpts;
         setStudioOptions(nextOpts);
         if (roomIdRef.current) {
-          socketRef.current?.emit('sync-shots', { totalShots: shots, label: first.name });
+          void updateCloudRoomFields(roomIdRef.current, { totalShots: shots, templateLabel: first.name });
         }
       } else {
         const nextOpts: StudioOptions = {
@@ -842,12 +1100,12 @@ export default function App() {
         };
         studioOptionsRef.current = nextOpts;
         setStudioOptions(nextOpts);
-        const shots = getRequiredShotCount(nextOpts, null);
+        const shots = getRequiredShotCount(nextOpts, null, activeIsSolo);
         expectedShotsRef.current = shots;
         setSyncedTotalShots(shots);
         setSyncedTemplateLabel('Standard Strip');
         if (roomIdRef.current) {
-          socketRef.current?.emit('sync-shots', { totalShots: shots, label: 'Standard Strip' });
+          void updateCloudRoomFields(roomIdRef.current, { totalShots: shots, templateLabel: 'Standard Strip' });
         }
       }
     } catch {
@@ -871,7 +1129,8 @@ export default function App() {
   }, []);
 
   const handleSelectCustomTemplate = useCallback((tpl: CustomTemplate) => {
-    const nextShots = Math.max(1, Math.min(12, tpl.slots.length || TOTAL_SHOTS));
+    const { duoClicks, soloClicks } = getSlotShotBreakdown(tpl.slots);
+    const nextShots = (isSoloRef.current ? soloClicks : duoClicks) || TOTAL_SHOTS;
     const nextOpts: StudioOptions = {
       ...studioOptionsRef.current,
       layout: 'custom',
@@ -883,7 +1142,7 @@ export default function App() {
     setSyncedTemplateLabel(tpl.name);
     expectedShotsRef.current = nextShots;
     if (roomIdRef.current) {
-      socketRef.current?.emit('sync-shots', { totalShots: nextShots, label: tpl.name });
+      void updateCloudRoomFields(roomIdRef.current, { totalShots: nextShots, templateLabel: tpl.name });
     }
   }, []);
 
@@ -894,14 +1153,16 @@ export default function App() {
         layout: 'custom',
         customTemplateId: tpl.id,
       };
-      const nextShots = Math.max(1, Math.min(12, tpl.slots.length || TOTAL_SHOTS));
+      const isDuoTarget = getTemplateAudience(tpl) === 'duo';
+      const { duoClicks, soloClicks } = getSlotShotBreakdown(tpl.slots);
+      const nextShots = (isDuoTarget ? duoClicks : soloClicks) || TOTAL_SHOTS;
       studioOptionsRef.current = nextOpts;
       setStudioOptions(nextOpts);
       expectedShotsRef.current = nextShots;
       setSyncedTotalShots(nextShots);
       setSyncedTemplateLabel(tpl.name);
 
-      if (getTemplateAudience(tpl) === 'duo') {
+      if (isDuoTarget) {
         await enterRoom(generateRoomCode());
       } else {
         await enterSolo(tpl);
@@ -926,16 +1187,16 @@ export default function App() {
         next.layout === 'custom' && next.customTemplateId
           ? customTemplates.find((t) => t.id === next.customTemplateId) ?? null
           : null;
-      const nextShots = getRequiredShotCount(next, nextTpl);
+      const nextShots = getRequiredShotCount(next, nextTpl, isSoloRef.current);
       setSyncedTotalShots(nextShots);
       expectedShotsRef.current = nextShots;
       if (nextTpl) {
         setSyncedTemplateLabel(nextTpl.name);
         if (roomIdRef.current) {
-          socketRef.current?.emit('sync-shots', { totalShots: nextShots, label: nextTpl.name });
+          void updateCloudRoomFields(roomIdRef.current, { totalShots: nextShots, templateLabel: nextTpl.name });
         }
       } else if (roomIdRef.current) {
-        socketRef.current?.emit('sync-shots', { totalShots: nextShots });
+        void updateCloudRoomFields(roomIdRef.current, { totalShots: nextShots, templateLabel: 'Standard Strip' });
       }
     }
   };

@@ -47,7 +47,7 @@ export function captureMirroredHalfFrame(video: HTMLVideoElement | null): string
   ctx.scale(-1, 1);
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT);
 
-  return canvas.toDataURL('image/jpeg', 0.9);
+  return canvas.toDataURL('image/jpeg', 0.84);
 }
 
 export function captureMirroredSoloFrame(video: HTMLVideoElement | null): string | null {
@@ -1084,6 +1084,24 @@ export async function renderStripToCanvas(
       const radiusScale = canvasW / 1200;
       const seamColor = palette.cardBg;
 
+      // Compute independent sequential shot indices per channel so Left/Right/Duo templates
+      // (e.g. 3 Left + 3 Right = 3 clicks each) map every captured photo cleanly in order.
+      let leftCount = 0;
+      let rightCount = 0;
+      for (const s of customTemplate.slots) {
+        if (s.mode === 'left') leftCount += 1;
+        else if (s.mode === 'right') rightCount += 1;
+      }
+      const duoOffset = Math.max(leftCount, rightCount);
+      let leftCursor = 0;
+      let rightCursor = 0;
+      let duoCursor = 0;
+      const slotPairIndices = customTemplate.slots.map((s) => {
+        if (s.mode === 'left') return leftCursor++;
+        if (s.mode === 'right') return rightCursor++;
+        return duoOffset + duoCursor++;
+      });
+
       // Keep original index so photo shot assignment stays consistent, then sort back-to-front by zIndex
       const ordered = customTemplate.slots
         .map((slot, origIdx) => ({ slot, origIdx }))
@@ -1199,7 +1217,8 @@ export async function renderStripToCanvas(
         slot: CustomTemplate['slots'][number],
         origIdx: number
       ) => {
-        const pair = pairs[origIdx % pairs.length];
+        const pairIdx = soloMode ? origIdx : slotPairIndices[origIdx] ?? origIdx;
+        const pair = pairs[pairIdx % pairs.length];
         if (!pair) return;
 
         const sx = slot.x * canvasW;

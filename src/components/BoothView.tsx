@@ -16,6 +16,7 @@ import {
 import {
   getAudienceLabel,
   getTemplateAudience,
+  getTemplateClickLabel,
   isTemplateCompatible,
   type CustomTemplate,
   type StudioOptions,
@@ -177,17 +178,17 @@ export function BoothView({
             <button
               type="button"
               onClick={onCopyLink}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-white/30 px-4 text-[12px] font-medium text-white transition-colors duration-150 hover:border-white/70"
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-white/30 px-3.5 text-[12px] font-medium text-white transition-colors duration-150 hover:border-white/70"
             >
-              {copied ? <Check className="h-3.5 w-3.5" strokeWidth={2} /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
-              <span>{copied ? 'Link copied' : 'Copy invite link'}</span>
+              {copied ? <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2} /> : <Copy className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />}
+              <span>{copied ? 'Link copied' : 'Copy link'}</span>
             </button>
             <button
               type="button"
               onClick={onSwitchToSolo}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-medium text-[var(--ink)] transition-opacity duration-150 hover:opacity-90"
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3.5 text-[12px] font-medium text-[var(--ink)] transition-opacity duration-150 hover:opacity-90"
             >
-              <User className="h-3.5 w-3.5" strokeWidth={2} />
+              <User className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
               <span>Shoot solo</span>
             </button>
           </div>
@@ -508,8 +509,8 @@ export function BoothView({
                   <div className="w-full min-w-0">
                     <p className="truncate text-[12px] font-medium text-[var(--ink)]">{tpl.name}</p>
                     <p className="font-mono-num text-[11px] text-[var(--muted)]">
-                      {getAudienceLabel(getTemplateAudience(tpl))} · {tpl.slots.length}{' '}
-                      {tpl.slots.length === 1 ? 'cut' : 'cuts'}
+                      {getAudienceLabel(getTemplateAudience(tpl))} ·{' '}
+                      {getTemplateClickLabel(tpl, isSolo)}
                     </p>
                   </div>
                 </button>

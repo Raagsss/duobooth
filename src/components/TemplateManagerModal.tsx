@@ -28,7 +28,9 @@ import {
 import {
   DEFAULT_STUDIO_OPTIONS,
   getAudienceLabel,
+  getSlotShotBreakdown,
   getTemplateAudience,
+  getTemplateClickLabel,
   type CustomTemplate,
   type CustomTemplateSlot,
   type StudioOptions,
@@ -1269,6 +1271,22 @@ export function TemplateManagerModal({
                       );
                     })}
                   </div>
+                  {slots.length > 0 && (() => {
+                    const b = getSlotShotBreakdown(slots);
+                    return (
+                      <p className="text-[11px] leading-snug text-[var(--muted)]">
+                        {audience === 'duo'
+                          ? b.duoClicks < b.totalSlots
+                            ? `${b.duoClicks} ${b.duoClicks === 1 ? 'click' : 'clicks'} per person · ${b.totalSlots} combined photos (${b.leftCount}L / ${b.rightCount}R${b.duoCount > 0 ? ` / ${b.duoCount}D` : ''})`
+                            : `${b.duoClicks} ${b.duoClicks === 1 ? 'click' : 'clicks'} per person`
+                          : audience === 'solo'
+                            ? `${b.soloClicks} ${b.soloClicks === 1 ? 'click' : 'clicks'} total`
+                            : b.duoClicks < b.soloClicks
+                              ? `${b.duoClicks} clicks in Duo (${b.totalSlots} combined) · ${b.soloClicks} clicks in Solo`
+                              : `${b.soloClicks} ${b.soloClicks === 1 ? 'click' : 'clicks'} per shoot`}
+                      </p>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1603,7 +1621,7 @@ export function TemplateManagerModal({
                           {tpl.name}
                         </p>
                         <p className="text-[11px] text-[var(--muted)]">
-                          {tpl.slots.length} {tpl.slots.length === 1 ? 'slot' : 'slots'} ·{' '}
+                          {getTemplateClickLabel(tpl)} ·{' '}
                           {getAudienceLabel(getTemplateAudience(tpl))} ·{' '}
                           {tpl.layerMode === 'overlay' ? 'Overlay' : 'Background'}
                         </p>

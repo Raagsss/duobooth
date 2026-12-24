@@ -336,14 +336,57 @@ export const DEFAULT_STUDIO_OPTIONS: StudioOptions = {
 
 export const TOTAL_SHOTS = 4;
 
+export function getSlotShotBreakdown(slots: CustomTemplateSlot[]): {
+  leftCount: number;
+  rightCount: number;
+  duoCount: number;
+  duoClicks: number;
+  soloClicks: number;
+  totalSlots: number;
+} {
+  let leftCount = 0;
+  let rightCount = 0;
+  let duoCount = 0;
+  for (const s of slots) {
+    if (s.mode === 'left') leftCount += 1;
+    else if (s.mode === 'right') rightCount += 1;
+    else duoCount += 1;
+  }
+  const totalSlots = slots.length;
+  const duoClicks =
+    totalSlots > 0 ? Math.max(1, Math.min(12, duoCount + Math.max(leftCount, rightCount))) : 0;
+  const soloClicks = totalSlots > 0 ? Math.max(1, Math.min(12, totalSlots)) : 0;
+  return { leftCount, rightCount, duoCount, duoClicks, soloClicks, totalSlots };
+}
+
 export function getRequiredShotCount(
   options: StudioOptions,
-  customTemplate?: CustomTemplate | null
+  customTemplate?: CustomTemplate | null,
+  isSolo = false
 ): number {
   if (options.layout === 'custom' && customTemplate && customTemplate.slots.length > 0) {
-    return Math.max(1, Math.min(12, customTemplate.slots.length));
+    const { duoClicks, soloClicks } = getSlotShotBreakdown(customTemplate.slots);
+    return isSolo ? soloClicks : duoClicks;
   }
   return Math.max(2, Math.min(4, options.cutCount || TOTAL_SHOTS));
+}
+
+export function getTemplateClickLabel(tpl: CustomTemplate, isSolo?: boolean): string {
+  const aud = getTemplateAudience(tpl);
+  const { duoClicks, soloClicks, totalSlots } = getSlotShotBreakdown(tpl.slots);
+  if (isSolo === true || aud === 'solo') {
+    return `${soloClicks} ${soloClicks === 1 ? 'click' : 'clicks'}`;
+  }
+  if (isSolo === false || aud === 'duo') {
+    if (duoClicks < totalSlots) {
+      return `${duoClicks} ${duoClicks === 1 ? 'click' : 'clicks'} (${totalSlots} slots)`;
+    }
+    return `${duoClicks} ${duoClicks === 1 ? 'click' : 'clicks'}`;
+  }
+  if (duoClicks < soloClicks) {
+    return `${duoClicks} duo / ${soloClicks} solo`;
+  }
+  return `${soloClicks} ${soloClicks === 1 ? 'click' : 'clicks'}`;
 }
 
 export function generateRoomCode(): string {

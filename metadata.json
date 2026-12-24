@@ -1,0 +1,6 @@
+{
+  "name": "Duo Booth",
+  "description": "Minimalist live long-distance duo photobooth. Share a private room link, see each other side-by-side in real time, and snap four synchronized frames into a custom photo strip.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

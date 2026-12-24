@@ -1,0 +1,135 @@
+import { Check, Copy, Upload } from 'lucide-react';
+import type { ViewMode } from '../types/booth';
+
+interface HeaderProps {
+  view: ViewMode;
+  roomId: string | null;
+  isSolo: boolean;
+  partnerConnected: boolean;
+  copied: boolean;
+  onGoHome: () => void;
+  onCreateRoom: () => void;
+  onCopyLink: () => void;
+  onOpenTemplates: () => void;
+}
+
+export function Header({
+  view,
+  roomId,
+  isSolo,
+  partnerConnected,
+  copied,
+  onGoHome,
+  onCreateRoom,
+  onCopyLink,
+  onOpenTemplates,
+}: HeaderProps) {
+  const isInSolo = view !== 'landing' && isSolo;
+  const isInRoom = view !== 'landing' && !isSolo && Boolean(roomId);
+
+  return (
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-sm">
+      <div className="mx-auto flex h-16 max-w-[1220px] items-center justify-between gap-6 px-5 sm:px-6">
+        {/* Zone 1: Single-element brand wordmark */}
+        <button
+          type="button"
+          onClick={onGoHome}
+          className="font-display cursor-pointer whitespace-nowrap shrink-0 text-[17px] font-semibold tracking-[-0.03em] text-[var(--ink)] transition-opacity duration-150 hover:opacity-75"
+        >
+          Duo Booth
+        </button>
+
+        {/* Zone 2: Navigation links on landing, quiet step & room/solo state inside a session */}
+        {isInSolo ? (
+          <div className="hidden sm:flex items-center gap-2.5 text-[13px] text-[var(--muted)] whitespace-nowrap shrink-0">
+            <span className={view === 'booth' ? 'font-medium text-[var(--ink)]' : ''}>Booth</span>
+            <span aria-hidden="true">/</span>
+            <span className={view === 'studio' ? 'font-medium text-[var(--ink)]' : ''}>Studio</span>
+            <span aria-hidden="true" className="mx-0.5 text-[var(--border-strong)]">·</span>
+            <span className="text-[var(--ink)]">Solo</span>
+          </div>
+        ) : isInRoom ? (
+          <div className="hidden sm:flex items-center gap-2.5 text-[13px] text-[var(--muted)] whitespace-nowrap shrink-0">
+            <span className={view === 'booth' ? 'font-medium text-[var(--ink)]' : ''}>Booth</span>
+            <span aria-hidden="true">/</span>
+            <span className={view === 'studio' ? 'font-medium text-[var(--ink)]' : ''}>Studio</span>
+            <span aria-hidden="true" className="mx-0.5 text-[var(--border-strong)]">·</span>
+            <span className="font-mono-num text-[var(--ink)]">Room {roomId}</span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1.5">
+              {partnerConnected && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-2 w-2 rounded-full bg-[var(--accent-live)]"
+                />
+              )}
+              <span>{partnerConnected ? 'Connected' : 'Waiting'}</span>
+            </span>
+          </div>
+        ) : (
+          <nav
+            aria-label="Primary"
+            className="hidden md:flex items-center gap-7 text-[14px] text-[var(--muted)]"
+          >
+            <a
+              href="#how-it-works"
+              className="whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
+            >
+              How it works
+            </a>
+            <a
+              href="#formats"
+              className="whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
+            >
+              Templates
+            </a>
+            <a
+              href="#privacy"
+              className="whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
+            >
+              Privacy
+            </a>
+            <button
+              type="button"
+              onClick={onOpenTemplates}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(17,17,16,0.04)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--ink)] hover:text-white active:scale-[0.98]"
+            >
+              <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
+              <span>Upload template</span>
+            </button>
+          </nav>
+        )}
+
+        {/* Zone 3: Single primary action */}
+        <div className="shrink-0">
+          {isInSolo ? (
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="inline-flex h-10 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] active:scale-[0.98]"
+            >
+              Exit solo
+            </button>
+          ) : isInRoom ? (
+            <button
+              type="button"
+              onClick={onCopyLink}
+              className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-4 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
+            >
+              {copied ? <Check className="h-3.5 w-3.5" strokeWidth={2} /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              <span>{copied ? 'Link copied' : 'Invite partner'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onCreateRoom}
+              className="inline-flex h-10 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
+            >
+              Start booth
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

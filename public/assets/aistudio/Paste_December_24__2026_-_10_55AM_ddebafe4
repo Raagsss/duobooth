@@ -1,0 +1,1713 @@
+# Untitled prompt
+
+---
+
+## You
+
+i want yu to help me build a photobooth website with minimalisitic design with which we can share the another side photo clicker thorugh link first research on this with all your power from google all social media then ask me if this is the right one
+
+---
+
+## AI Studio
+
+I researched across Google, TikTok, Instagram, Reddit, and GitHub to see what is trending for **"link-shared photobooth websites"**. Depending on what you mean by *"share the another side photo clicker through link,"* there are **three distinct concepts** circulating online right now—two of which have gone viral on TikTok and Instagram.
+
+Here is what my research uncovered, along with the minimalist design patterns behind them:
+
+---
+
+### Option 1: Live Duo / Long-Distance Photobooth *(Most Viral on TikTok & Instagram)*
+* **Popular references:** **LensBooth**, **ONBOOTH**, **getAngie**, **Duabooth**, **Love Booth**, and **Roll Booth**.
+* **How it works:**
+  1. You open the minimalist booth and create a private room, getting a **shareable invite link** (or short room code).
+  2. The person on the other side opens the link in their mobile or desktop browser (no app or sign-up required).
+  3. You see each other live **side-by-side** (via WebRTC peer-to-peer video).
+  4. Either person presses the shutter—**one synchronized countdown** triggers both cameras at the exact same moment for 3–4 shots.
+  5. Both halves combine automatically into a clean **photo strip** (Korean *Life4Cuts* 1×4, 2×2 grid, or Polaroid card) to style and download.
+
+---
+
+### Option 2: Async "Pass-the-Link" Split Photobooth *(No Need to Be Online Together)*
+* **Popular references:** **Cute Gestures (Far-Apart Strip)** and **Boothsummer (Chain Strip)**.
+* **How it works:**
+  1. You take your side of the 4-frame strip first with a countdown.
+  2. You get a **shareable link** and send it to the other person.
+  3. When they open the link on their own time, they see your captured pose on one side of each frame and click to shoot **their side** next to yours (or fill the remaining slots).
+  4. Once finished, the link reveals the completed combined strip for both to download.
+
+---
+
+### Option 3: Single-Camera Booth + "Remote Clicker" Link *(2 Devices, 1 Camera)*
+* **Concept:** Inspired by hardware Bluetooth clickers and camera-remote apps (like *SayCheese* or *Remote Shutter*), brought cleanly to the web.
+* **How it works:**
+  1. You set up **Device A** (laptop, tablet, or phone on a stand) as the **Camera Booth**.
+  2. It displays a **link / QR code**. You open that link on **Device B** (a phone in your hand).
+  3. Device B becomes a **minimalist remote shutter clicker** (with a live viewfinder preview and timer/retake controls) so you can stand back and click photos remotely from across the room without touching the main camera.
+
+---
+
+### Minimalist Aesthetic Trends (From GitHub / Indie Viral Builds)
+Across minimalist indie photobooths (like *Picapica*, *LensBooth*, and lightweight Next.js/React builds on GitHub), the cleanest user experience uses:
+* **Zero login & browser-first:** Instant entry, photos processed locally on-device with no permanent server storage.
+* **Clean monochrome/neutral UI:** Thin typography, high whitespace, crisp camera viewfinder, subtle flash + shutter sound, and zero clutter.
+* **Curated essentials:** 3s / 5s countdown, subtle film filters (Original, B&W, Soft/Vintage, Grain), clean frame borders (White, Black, Pastel, or Film Strip) with optional date stamp, and 1-tap PNG / 4-cut strip download.
+
+---
+
+### Quick Check Before We Build
+Is **Option 1** (live two-person synced booth via link), **Option 2** (turn-based half-and-half strip via link), or **Option 3** (Device A camera + Device B remote shutter clicker via link) the right one—or a mix of them? Let me know which one you meant (and any specific look/features you want), and we can start designing and building it right away!
+
+---
+
+## You
+
+its option 1
+
+---
+
+## AI Studio
+
+Here is a complete, minimalist **Live Duo Photobooth** (Option 1) built with **Node.js, Socket.IO, WebRTC, and Vanilla HTML/CSS/JS**—no build step, no logins, and no photos stored on any server.
+
+---
+
+### Why This Architecture Works Better Than Basic WebRTC Booths
+1. **Live WebRTC Preview + Local High-Res Capture:** Both people see each other side-by-side live over WebRTC so poses (like matching a half-heart across the center line) align naturally. When the shutter hits `0`, **each device snaps its own local camera** at crisp resolution and sends the 4 frames cleanly—so your final photo strip isn't blurry even on slower mobile data.
+2. **Server-Synced Countdown:** The server broadcasts each `3 → 2 → 1 → Snap` tick so both devices flash at the exact same moment with zero drift.
+3. **Pixel-Accurate Mirroring:** Both live previews and final captures use an identical `5:7` portrait crop and horizontal mirror, meaning **what you see in the booth is exactly what prints on the strip**.
+
+---
+
+### Project Structure
+
+```text
+duo-booth/
+├── package.json
+├── server.js
+└── public/
+    ├── index.html
+    ├── style.css
+    └── app.js
+```
+
+---
+
+### 1. `package.json`
+
+```json
+{
+  "name": "duo-booth",
+  "version": "1.0.0",
+  "description": "Minimalist live long-distance duo photobooth",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  }
+}
+```
+
+---
+
+### 2. `server.js`
+
+```js
+const express = require('express');
+const http = require('http');
+const path = require('path');
+const { Server } = require('socket.io');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  maxHttpBufferSize: 5e6, // 5MB safe limit for crisp JPEG frame relay
+});
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+// In-memory room tracking (no database, zero saved photos)
+const rooms = new Map();
+
+function getRoom(roomId) {
+  if (!rooms.has(roomId)) {
+    rooms.set(roomId, {
+      users: [], // [{ id, role: 'host' | 'guest' }]
+      swapped: false,
+      shooting: false,
+      timerHandle: null,
+    });
+  }
+  return rooms.get(roomId);
+}
+
+function clearShootTimer(room) {
+  if (room?.timerHandle) {
+    clearTimeout(room.timerHandle);
+    room.timerHandle = null;
+  }
+  if (room) room.shooting = false;
+}
+
+io.on('connection', (socket) => {
+  let currentRoomId = null;
+
+  socket.on('join-room', (rawRoomId) => {
+    const roomId = String(rawRoomId || '').trim().toLowerCase().slice(0, 24);
+    if (!roomId) return;
+
+    const room = getRoom(roomId);
+
+    // Limit to 2 people per booth room
+    if (room.users.length >= 2 && !room.users.some((u) => u.id === socket.id)) {
+      socket.emit('room-full');
+      return;
+    }
+
+    currentRoomId = roomId;
+    socket.join(roomId);
+
+    const role = room.users.length === 0 ? 'host' : 'guest';
+    room.users.push({ id: socket.id, role });
+
+    socket.emit('room-joined', {
+      roomId,
+      role,
+      peerCount: room.users.length,
+      swapped: room.swapped,
+    });
+
+    // If partner is already waiting, instruct the waiting peer to initiate WebRTC offer
+    if (room.users.length === 2) {
+      const waitingPeer = room.users[0];
+      io.to(waitingPeer.id).emit('peer-ready', { initiator: true });
+      socket.emit('peer-ready', { initiator: false });
+    }
+  });
+
+  // WebRTC Signaling relay
+  socket.on('signal', (payload) => {
+    if (!currentRoomId) return;
+    socket.to(currentRoomId).emit('signal', payload);
+  });
+
+  // Sync Left/Right side swap
+  socket.on('sync-swap', (swapped) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room) return;
+    room.swapped = Boolean(swapped);
+    io.to(currentRoomId).emit('sync-swap', room.swapped);
+  });
+
+  // Synchronized 4-shot countdown loop
+  socket.on('start-shoot', ({ timerSeconds = 3 } = {}) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.shooting) return;
+
+    const totalShots = 4;
+    const countdownStart = timerSeconds === 5 ? 5 : 3;
+    room.shooting = true;
+
+    io.to(currentRoomId).emit('shoot-started', { totalShots });
+
+    let shotIndex = 0;
+
+    const runShot = () => {
+      if (!rooms.has(currentRoomId)) return;
+      let secondsLeft = countdownStart;
+
+      const tick = () => {
+        if (!rooms.has(currentRoomId) || !room.shooting) return;
+
+        if (secondsLeft > 0) {
+          io.to(currentRoomId).emit('shot-countdown', {
+            shotIndex,
+            totalShots,
+            secondsLeft,
+          });
+          secondsLeft -= 1;
+          room.timerHandle = setTimeout(tick, 1000);
+        } else {
+          io.to(currentRoomId).emit('shot-snap', { shotIndex, totalShots });
+          shotIndex += 1;
+
+          if (shotIndex < totalShots) {
+            room.timerHandle = setTimeout(runShot, 1300);
+          } else {
+            room.shooting = false;
+            room.timerHandle = setTimeout(() => {
+              io.to(currentRoomId).emit('shoot-complete');
+            }, 600);
+          }
+        }
+      };
+
+      tick();
+    };
+
+    runShot();
+  });
+
+  // Relay high-res captured frame directly to partner
+  socket.on('photo-frame', ({ shotIndex, dataUrl }) => {
+    if (!currentRoomId) return;
+    socket.to(currentRoomId).emit('partner-frame', { shotIndex, dataUrl });
+  });
+
+  // Sync returning to live booth for retake
+  socket.on('retake-session', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    clearShootTimer(room);
+    io.to(currentRoomId).emit('retake-session');
+  });
+
+  socket.on('disconnect', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room) return;
+
+    clearShootTimer(room);
+    room.users = room.users.filter((u) => u.id !== socket.id);
+
+    if (room.users.length === 0) {
+      rooms.delete(currentRoomId);
+    } else {
+      // Promote remaining user to host so next visitor can join cleanly
+      room.users[0].role = 'host';
+      io.to(currentRoomId).emit('peer-left');
+    }
+  });
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => {
+  console.log(`DuoBooth running at http://localhost:${PORT}`);
+});
+```
+
+---
+
+### 3. `public/index.html`
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DUO — Minimalist Live Photobooth</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Minimalist Bar -->
+    <header class="topbar">
+      <a href="/" class="brand">DUO<span class="brand-dot"></span>BOOTH</a>
+      <div id="topbarMeta" class="topbar-meta hidden">
+        <span id="connectionStatus" class="status-pill">
+          <span id="connectionDot" class="status-dot"></span>
+          <span id="connectionText">Waiting for partner</span>
+        </span>
+        <button id="copyLinkBtn" class="btn btn-ghost btn-sm" type="button">
+          Copy Invite Link
+        </button>
+      </div>
+    </header>
+
+    <div id="cameraErrorBanner" class="banner-error hidden"></div>
+
+    <!-- VIEW 1: LANDING -->
+    <main id="landingView" class="view landing-view">
+      <div class="landing-grid">
+        <div class="landing-copy">
+          <p class="eyebrow">LONG-DISTANCE • LIVE WEBRTC</p>
+          <h1>Two cameras.<br />One shared strip.</h1>
+          <p class="subtitle">
+            Start a private booth, send the link to someone on the other side,
+            and snap four synced frames together in real time.
+          </p>
+
+          <div class="landing-actions">
+            <button id="createRoomBtn" class="btn btn-primary" type="button">
+              Create Booth Room
+            </button>
+            <form id="joinForm" class="join-form">
+              <input
+                id="roomCodeInput"
+                type="text"
+                placeholder="Enter room code"
+                maxlength="24"
+                autocomplete="off"
+              />
+              <button class="btn btn-outline" type="submit">Join</button>
+            </form>
+          </div>
+          <p class="privacy-note">No login. No uploads. Photos stay between your browsers.</p>
+        </div>
+
+        <div class="landing-preview-card">
+          <div class="preview-frame">
+            <video id="landingPreviewVideo" autoplay playsinline muted></video>
+            <span class="preview-tag">LOCAL CAMERA</span>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- VIEW 2: LIVE BOOTH -->
+    <main id="boothView" class="view booth-view hidden">
+      <div class="booth-stage" id="boothStage">
+        <div class="duo-frame-container" id="duoFrameContainer">
+          <!-- Left Slot -->
+          <div class="cam-slot" id="leftSlot">
+            <video id="leftVideo" autoplay playsinline muted></video>
+            <div id="leftPlaceholder" class="slot-placeholder">
+              <span class="mono-label">WAITING FOR PARTNER</span>
+              <span class="hint-text">Share the invite link above</span>
+            </div>
+            <span id="leftLabel" class="cam-label">YOU</span>
+          </div>
+
+          <div class="center-hairline"></div>
+
+          <!-- Right Slot -->
+          <div class="cam-slot" id="rightSlot">
+            <video id="rightVideo" autoplay playsinline muted></video>
+            <div id="rightPlaceholder" class="slot-placeholder">
+              <span class="mono-label">WAITING FOR PARTNER</span>
+              <span class="hint-text">Share the invite link above</span>
+            </div>
+            <span id="rightLabel" class="cam-label">PARTNER</span>
+          </div>
+
+          <!-- Overlays -->
+          <div id="countdownOverlay" class="countdown-overlay hidden"></div>
+          <div id="shotProgress" class="shot-progress hidden">1 / 4</div>
+          <div id="flashOverlay" class="flash-overlay"></div>
+        </div>
+      </div>
+
+      <div class="booth-controls">
+        <button id="swapSidesBtn" class="btn btn-outline btn-sm" type="button">
+          ⇄ Swap Sides
+        </button>
+
+        <button id="startShootBtn" class="btn btn-primary btn-shutter" type="button" disabled>
+          <span class="shutter-ring"></span>
+          <span id="startShootText">Waiting for Partner…</span>
+        </button>
+
+        <button id="timerToggleBtn" class="btn btn-outline btn-sm mono" type="button">
+          Timer: 3s
+        </button>
+      </div>
+    </main>
+
+    <!-- VIEW 3: STRIP STUDIO -->
+    <main id="studioView" class="view studio-view hidden">
+      <div class="studio-grid">
+        <div class="studio-preview">
+          <canvas id="stripCanvas"></canvas>
+        </div>
+
+        <aside class="studio-panel">
+          <div class="panel-header">
+            <p class="eyebrow">STRIP STUDIO</p>
+            <h2>Customize &amp; Save</h2>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Layout</label>
+            <div id="layoutOptions" class="segmented">
+              <button type="button" class="seg-btn active" data-layout="strip">4-Cut Strip</button>
+              <button type="button" class="seg-btn" data-layout="grid">2×2 Grid</button>
+              <button type="button" class="seg-btn" data-layout="matte">Gallery</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Film Tone</label>
+            <div id="filterOptions" class="segmented">
+              <button type="button" class="seg-btn active" data-filter="original">Natural</button>
+              <button type="button" class="seg-btn" data-filter="mono">Mono</button>
+              <button type="button" class="seg-btn" data-filter="warm">Warm</button>
+              <button type="button" class="seg-btn" data-filter="fade">Fade</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Paper</label>
+            <div id="frameOptions" class="swatch-row">
+              <button type="button" class="swatch active" data-frame="white" style="background:#ffffff" title="White"></button>
+              <button type="button" class="swatch" data-frame="cream" style="background:#f3efe8" title="Warm Cream"></button>
+              <button type="button" class="swatch" data-frame="blush" style="background:#f3e5e6" title="Soft Blush"></button>
+              <button type="button" class="swatch" data-frame="ink" style="background:#141414" title="Ink Black"></button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="captionInput">Caption</label>
+            <input id="captionInput" type="text" maxlength="28" placeholder="DUO BOOTH" value="DUO BOOTH" />
+            <label class="checkbox-row">
+              <input id="dateToggle" type="checkbox" checked />
+              <span>Include date stamp</span>
+            </label>
+          </div>
+
+          <div class="studio-actions">
+            <button id="downloadBtn" class="btn btn-primary" type="button">
+              Download PNG
+            </button>
+            <button id="retakeBtn" class="btn btn-outline" type="button">
+              New Session
+            </button>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
+```
+
+---
+
+### 4. `public/style.css`
+
+```css
+:root {
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --ink: #18181b;
+  --muted: #71717a;
+  --border: #e4e2dc;
+  --live: #22c55e;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--ink);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.app-shell {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+}
+
+/* Topbar */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.brand {
+  text-decoration: none;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.brand-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.topbar-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d4d4d8;
+}
+
+.status-dot.connected {
+  background: var(--live);
+}
+
+.banner-error {
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 13px;
+  border-radius: 8px;
+}
+
+/* Buttons & Inputs */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 999px;
+  padding: 12px 22px;
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--ink);
+  color: #fff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.btn-outline {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--border);
+}
+
+.btn-outline:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--border);
+}
+
+.btn-ghost:hover {
+  background: var(--surface);
+}
+
+.btn-sm {
+  padding: 7px 14px;
+  font-size: 12px;
+}
+
+input[type="text"] {
+  font-family: var(--sans);
+  font-size: 14px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  outline: none;
+}
+
+input[type="text"]:focus {
+  border-color: var(--ink);
+}
+
+/* Landing */
+.landing-view {
+  padding-top: 52px;
+}
+
+.landing-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 56px;
+  align-items: center;
+}
+
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  margin-bottom: 14px;
+}
+
+.landing-copy h1 {
+  font-size: clamp(34px, 5vw, 52px);
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  margin-bottom: 18px;
+}
+
+.subtitle {
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.6;
+  max-width: 440px;
+  margin-bottom: 28px;
+}
+
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.join-form {
+  display: flex;
+  gap: 8px;
+}
+
+.join-form input {
+  width: 170px;
+}
+
+.privacy-note {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.landing-preview-card {
+  display: flex;
+  justify-content: center;
+}
+
+.preview-frame {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 5 / 7;
+  background: #eceae4;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.preview-frame video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.preview-tag {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  background: rgba(255, 255, 255, 0.88);
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+/* Live Booth */
+.booth-view {
+  padding-top: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
+.booth-stage {
+  width: 100%;
+  max-width: 760px;
+}
+
+.duo-frame-container {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1px 1fr;
+  background: #141414;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.06);
+}
+
+.cam-slot {
+  position: relative;
+  aspect-ratio: 5 / 7;
+  background: #1f1f23;
+  overflow: hidden;
+}
+
+.cam-slot video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  display: block;
+}
+
+.center-hairline {
+  background: #141414;
+  width: 1px;
+}
+
+.slot-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #a1a1aa;
+  text-align: center;
+  padding: 16px;
+  background: #1b1b1e;
+}
+
+.mono-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+
+.hint-text {
+  font-size: 12px;
+  color: #71717a;
+}
+
+.cam-label {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+.countdown-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: clamp(64px, 12vw, 110px);
+  font-weight: 500;
+  color: #ffffff;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.shot-progress {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  padding: 5px 10px;
+  border-radius: 999px;
+  z-index: 4;
+}
+
+.flash-overlay {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.flash-overlay.active {
+  animation: flash-pulse 0.35s ease-out;
+}
+
+@keyframes flash-pulse {
+  0% { opacity: 0.95; }
+  100% { opacity: 0; }
+}
+
+.booth-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.btn-shutter {
+  padding: 13px 26px;
+}
+
+.shutter-ring {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+}
+
+/* Strip Studio */
+.studio-view {
+  padding-top: 32px;
+}
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: 48px;
+  align-items: start;
+}
+
+.studio-preview {
+  display: flex;
+  justify-content: center;
+  background: #f1efe9;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 32px 20px;
+}
+
+#stripCanvas {
+  max-width: 100%;
+  max-height: 74vh;
+  height: auto;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.08);
+}
+
+.studio-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.panel-header h2 {
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.control-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+  gap: 6px;
+}
+
+.seg-btn {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
+}
+
+.swatch-row {
+  display: flex;
+  gap: 10px;
+}
+
+.swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.swatch.active {
+  outline-color: var(--ink);
+}
+
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+  cursor: pointer;
+}
+
+.studio-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+@media (max-width: 820px) {
+  .landing-grid,
+  .studio-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+  .landing-view {
+    padding-top: 28px;
+  }
+}
+```
+
+---
+
+### 5. `public/app.js`
+
+```js
+const socket = io();
+
+// DOM references
+const landingView = document.getElementById('landingView');
+const boothView = document.getElementById('boothView');
+const studioView = document.getElementById('studioView');
+const topbarMeta = document.getElementById('topbarMeta');
+const cameraErrorBanner = document.getElementById('cameraErrorBanner');
+
+const createRoomBtn = document.getElementById('createRoomBtn');
+const joinForm = document.getElementById('joinForm');
+const roomCodeInput = document.getElementById('roomCodeInput');
+const landingPreviewVideo = document.getElementById('landingPreviewVideo');
+
+const connectionDot = document.getElementById('connectionDot');
+const connectionText = document.getElementById('connectionText');
+const copyLinkBtn = document.getElementById('copyLinkBtn');
+
+const leftVideo = document.getElementById('leftVideo');
+const rightVideo = document.getElementById('rightVideo');
+const leftPlaceholder = document.getElementById('leftPlaceholder');
+const rightPlaceholder = document.getElementById('rightPlaceholder');
+const leftLabel = document.getElementById('leftLabel');
+const rightLabel = document.getElementById('rightLabel');
+
+const countdownOverlay = document.getElementById('countdownOverlay');
+const shotProgress = document.getElementById('shotProgress');
+const flashOverlay = document.getElementById('flashOverlay');
+
+const swapSidesBtn = document.getElementById('swapSidesBtn');
+const startShootBtn = document.getElementById('startShootBtn');
+const startShootText = document.getElementById('startShootText');
+const timerToggleBtn = document.getElementById('timerToggleBtn');
+
+const stripCanvas = document.getElementById('stripCanvas');
+const captionInput = document.getElementById('captionInput');
+const dateToggle = document.getElementById('dateToggle');
+const downloadBtn = document.getElementById('downloadBtn');
+const retakeBtn = document.getElementById('retakeBtn');
+
+// App State
+const state = {
+  roomId: null,
+  role: null, // 'host' | 'guest'
+  swapped: false,
+  timerSeconds: 3,
+  partnerConnected: false,
+  localStream: null,
+  remoteStream: null,
+  pc: null,
+  pendingCandidates: [],
+  localFrames: [],
+  partnerFrames: [],
+  expectedTotalShots: 4,
+  studio: {
+    layout: 'strip',
+    filter: 'original',
+    frame: 'white',
+    caption: 'DUO BOOTH',
+    showDate: true,
+  },
+};
+
+const ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
+};
+
+// Web Audio synthesized feedback (no external audio files required)
+let audioCtx = null;
+function playTone(freq, duration = 0.06, type = 'sine', volume = 0.08) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+  } catch (_) {}
+}
+
+function playShutterSound() {
+  playTone(900, 0.04, 'triangle', 0.12);
+  setTimeout(() => playTone(520, 0.07, 'sine', 0.1), 35);
+}
+
+// Initialization
+async function initCamera() {
+  if (state.localStream) return state.localStream;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 960 }, facingMode: 'user' },
+      audio: false,
+    });
+    state.localStream = stream;
+    landingPreviewVideo.srcObject = stream;
+    cameraErrorBanner.classList.add('hidden');
+    return stream;
+  } catch (err) {
+    cameraErrorBanner.textContent =
+      'Camera access is needed for the photobooth. Make sure permissions are allowed (HTTPS required on mobile/remote links).';
+    cameraErrorBanner.classList.remove('hidden');
+    throw err;
+  }
+}
+
+function generateRoomCode() {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
+
+function showView(name) {
+  landingView.classList.toggle('hidden', name !== 'landing');
+  boothView.classList.toggle('hidden', name !== 'booth');
+  studioView.classList.toggle('hidden', name !== 'studio');
+  topbarMeta.classList.toggle('hidden', name === 'landing');
+}
+
+async function enterRoom(roomId) {
+  await initCamera();
+  state.roomId = roomId;
+  const url = new URL(window.location.href);
+  url.searchParams.set('room', roomId);
+  window.history.replaceState({}, '', url.toString());
+
+  showView('booth');
+  socket.emit('join-room', roomId);
+}
+
+// Determine which side holds local vs remote stream
+function renderBoothSlots() {
+  const localOnLeft =
+    (state.role === 'host' && !state.swapped) ||
+    (state.role === 'guest' && state.swapped);
+
+  const localSlot = localOnLeft
+    ? { video: leftVideo, placeholder: leftPlaceholder, label: leftLabel }
+    : { video: rightVideo, placeholder: rightPlaceholder, label: rightLabel };
+
+  const remoteSlot = localOnLeft
+    ? { video: rightVideo, placeholder: rightPlaceholder, label: rightLabel }
+    : { video: leftVideo, placeholder: leftPlaceholder, label: leftLabel };
+
+  localSlot.video.srcObject = state.localStream;
+  localSlot.placeholder.classList.add('hidden');
+  localSlot.label.textContent = 'YOU';
+
+  remoteSlot.label.textContent = 'PARTNER';
+  if (state.remoteStream) {
+    remoteSlot.video.srcObject = state.remoteStream;
+    remoteSlot.placeholder.classList.add('hidden');
+  } else {
+    remoteSlot.video.srcObject = null;
+    remoteSlot.placeholder.classList.remove('hidden');
+  }
+}
+
+function updateConnectionUI(connected) {
+  state.partnerConnected = connected;
+  connectionDot.classList.toggle('connected', connected);
+  connectionText.textContent = connected
+    ? `Live • Room ${state.roomId}`
+    : `Waiting • Room ${state.roomId}`;
+
+  startShootBtn.disabled = !connected;
+  startShootText.textContent = connected ? 'Start 4-Cut Shoot' : 'Waiting for Partner…';
+}
+
+// WebRTC Connection Setup
+function closePeerConnection() {
+  if (state.pc) {
+    state.pc.ontrack = null;
+    state.pc.onicecandidate = null;
+    state.pc.close();
+    state.pc = null;
+  }
+  state.remoteStream = null;
+  state.pendingCandidates = [];
+  renderBoothSlots();
+}
+
+function createPeerConnection() {
+  closePeerConnection();
+  const pc = new RTCPeerConnection(ICE_CONFIG);
+  state.pc = pc;
+
+  state.localStream.getTracks().forEach((track) => {
+    pc.addTrack(track, state.localStream);
+  });
+
+  pc.ontrack = (event) => {
+    state.remoteStream = event.streams[0];
+    renderBoothSlots();
+    updateConnectionUI(true);
+  };
+
+  pc.onicecandidate = (event) => {
+    if (event.candidate) {
+      socket.emit('signal', { type: 'candidate', candidate: event.candidate });
+    }
+  };
+
+  return pc;
+}
+
+// Socket Events
+socket.on('room-joined', ({ roomId, role, swapped }) => {
+  state.roomId = roomId;
+  state.role = role;
+  state.swapped = swapped;
+  renderBoothSlots();
+  updateConnectionUI(false);
+});
+
+socket.on('room-full', () => {
+  alert('This booth room already has two people inside.');
+  window.location.href = '/';
+});
+
+socket.on('peer-ready', async ({ initiator }) => {
+  const pc = createPeerConnection();
+  if (initiator) {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    socket.emit('signal', { type: 'offer', sdp: pc.localDescription });
+  }
+});
+
+socket.on('signal', async (payload) => {
+  if (!state.pc) createPeerConnection();
+  const pc = state.pc;
+
+  if (payload.type === 'offer') {
+    await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+    for (const c of state.pendingCandidates) {
+      await pc.addIceCandidate(new RTCIceCandidate(c));
+    }
+    state.pendingCandidates = [];
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    socket.emit('signal', { type: 'answer', sdp: pc.localDescription });
+  } else if (payload.type === 'answer') {
+    await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+    for (const c of state.pendingCandidates) {
+      await pc.addIceCandidate(new RTCIceCandidate(c));
+    }
+    state.pendingCandidates = [];
+  } else if (payload.type === 'candidate' && payload.candidate) {
+    if (pc.remoteDescription) {
+      await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+    } else {
+      state.pendingCandidates.push(payload.candidate);
+    }
+  }
+});
+
+socket.on('peer-left', () => {
+  closePeerConnection();
+  updateConnectionUI(false);
+  countdownOverlay.classList.add('hidden');
+  shotProgress.classList.add('hidden');
+});
+
+socket.on('sync-swap', (swapped) => {
+  state.swapped = swapped;
+  renderBoothSlots();
+});
+
+// Capture local video with exact 5:7 object-fit cover crop & mirror
+function captureLocalHalfFrame() {
+  const w = 440;
+  const h = 616; // 5:7 portrait ratio
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  const video =
+    (state.role === 'host' && !state.swapped) ||
+    (state.role === 'guest' && state.swapped)
+      ? leftVideo
+      : rightVideo;
+
+  const vw = video.videoWidth || 640;
+  const vh = video.videoHeight || 480;
+  const targetRatio = w / h;
+  const sourceRatio = vw / vh;
+
+  let sx = 0, sy = 0, sw = vw, sh = vh;
+  if (sourceRatio > targetRatio) {
+    sw = vh * targetRatio;
+    sx = (vw - sw) / 2;
+  } else {
+    sh = vw / targetRatio;
+    sy = (vh - sh) / 2;
+  }
+
+  // Match mirrored preview
+  ctx.translate(w, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+
+  return canvas.toDataURL('image/jpeg', 0.9);
+}
+
+// Synchronized Shoot Handlers
+socket.on('shoot-started', ({ totalShots }) => {
+  state.localFrames = [];
+  state.partnerFrames = [];
+  state.expectedTotalShots = totalShots;
+
+  startShootBtn.disabled = true;
+  swapSidesBtn.disabled = true;
+  timerToggleBtn.disabled = true;
+  startShootText.textContent = 'Posing…';
+  shotProgress.classList.remove('hidden');
+  shotProgress.textContent = `1 / ${totalShots}`;
+});
+
+socket.on('shot-countdown', ({ shotIndex, totalShots, secondsLeft }) => {
+  shotProgress.textContent = `${shotIndex + 1} / ${totalShots}`;
+  countdownOverlay.textContent = secondsLeft;
+  countdownOverlay.classList.remove('hidden');
+  playTone(620, 0.05, 'sine', 0.07);
+});
+
+socket.on('shot-snap', ({ shotIndex }) => {
+  countdownOverlay.classList.add('hidden');
+  flashOverlay.classList.remove('active');
+  void flashOverlay.offsetWidth; // trigger CSS reflow
+  flashOverlay.classList.add('active');
+  playShutterSound();
+
+  const dataUrl = captureLocalHalfFrame();
+  state.localFrames[shotIndex] = dataUrl;
+  socket.emit('photo-frame', { shotIndex, dataUrl });
+  checkAllFramesReady();
+});
+
+socket.on('partner-frame', ({ shotIndex, dataUrl }) => {
+  state.partnerFrames[shotIndex] = dataUrl;
+  checkAllFramesReady();
+});
+
+socket.on('shoot-complete', () => {
+  startShootText.textContent = 'Developing strip…';
+  checkAllFramesReady();
+});
+
+socket.on('retake-session', () => {
+  resetToBooth();
+});
+
+function checkAllFramesReady() {
+  const n = state.expectedTotalShots;
+  const localReady = state.localFrames.filter(Boolean).length === n;
+  const partnerReady = state.partnerFrames.filter(Boolean).length === n;
+
+  if (localReady && partnerReady) {
+    shotProgress.classList.add('hidden');
+    showView('studio');
+    renderStripCanvas();
+  }
+}
+
+function resetToBooth() {
+  state.localFrames = [];
+  state.partnerFrames = [];
+  swapSidesBtn.disabled = false;
+  timerToggleBtn.disabled = false;
+  updateConnectionUI(state.partnerConnected);
+  showView('booth');
+}
+
+// Studio Strip Renderer (Universal pixel filters for 100% browser compatibility)
+function loadImage(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.src = src;
+  });
+}
+
+function applyTone(ctx, x, y, w, h, filter) {
+  if (filter === 'original') return;
+  const imgData = ctx.getImageData(x, y, w, h);
+  const d = imgData.data;
+
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i], g = d[i + 1], b = d[i + 2];
+
+    if (filter === 'mono') {
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      // Subtle contrast curve
+      const c = Math.min(255, Math.max(0, (lum - 128) * 1.12 + 128));
+      r = g = b = c;
+    } else if (filter === 'warm') {
+      r = Math.min(255, r * 1.07 + 6);
+      g = Math.min(255, g * 1.02);
+      b = Math.max(0, b * 0.91);
+    } else if (filter === 'fade') {
+      r = r * 0.88 + 24;
+      g = g * 0.88 + 22;
+      b = b * 0.88 + 24;
+    }
+
+    d[i] = r;
+    d[i + 1] = g;
+    d[i + 2] = b;
+  }
+  ctx.putImageData(imgData, x, y);
+}
+
+const FRAME_PALETTES = {
+  white: { bg: '#ffffff', text: '#18181b', sub: '#71717a' },
+  cream: { bg: '#f3efe8', text: '#1c1917', sub: '#78716c' },
+  blush: { bg: '#f3e5e6', text: '#271e1f', sub: '#7a686a' },
+  ink: { bg: '#141414', text: '#fafafa', sub: '#a1a1aa' },
+};
+
+async function renderStripCanvas() {
+  const localOnLeft =
+    (state.role === 'host' && !state.swapped) ||
+    (state.role === 'guest' && state.swapped);
+
+  const pairs = await Promise.all(
+    state.localFrames.map(async (localSrc, i) => {
+      const [localImg, partnerImg] = await Promise.all([
+        loadImage(localSrc),
+        loadImage(state.partnerFrames[i]),
+      ]);
+      return localOnLeft
+        ? [localImg, partnerImg]
+        : [partnerImg, localImg];
+    })
+  );
+
+  const { layout, filter, frame, caption, showDate } = state.studio;
+  const palette = FRAME_PALETTES[frame] || FRAME_PALETTES.white;
+
+  // Each duo frame = two 5:7 halves side-by-side
+  const halfW = 360;
+  const halfH = 504;
+  const duoW = halfW * 2; // 720
+  const duoH = halfH;     // 504
+
+  let canvasW, canvasH, pad, gap, footerH, cols;
+
+  if (layout === 'grid') {
+    cols = 2;
+    pad = 48;
+    gap = 24;
+    footerH = 120;
+    canvasW = pad * 2 + duoW * 2 + gap;
+    canvasH = pad * 2 + duoH * 2 + gap + footerH;
+  } else if (layout === 'matte') {
+    cols = 1;
+    pad = 72;
+    gap = 38;
+    footerH = 140;
+    canvasW = pad * 2 + duoW;
+    canvasH = pad * 2 + duoH * 4 + gap * 3 + footerH;
+  } else {
+    // Classic 4-Cut Strip
+    cols = 1;
+    pad = 36;
+    gap = 20;
+    footerH = 110;
+    canvasW = pad * 2 + duoW;
+    canvasH = pad * 2 + duoH * 4 + gap * 3 + footerH;
+  }
+
+  stripCanvas.width = canvasW;
+  stripCanvas.height = canvasH;
+  const ctx = stripCanvas.getContext('2d');
+
+  // Paper background
+  ctx.fillStyle = palette.bg;
+  ctx.fillRect(0, 0, canvasW, canvasH);
+
+  // Draw all 4 duo frames
+  pairs.forEach(([leftImg, rightImg], idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = pad + col * (duoW + gap);
+    const y = pad + row * (duoH + gap);
+
+    ctx.drawImage(leftImg, x, y, halfW, halfH);
+    ctx.drawImage(rightImg, x + halfW, y, halfW, halfH);
+
+    // Apply tone across the duo frame
+    applyTone(ctx, x, y, duoW, duoH, filter);
+
+    // Subtle 2px center seam matching frame paper
+    ctx.fillStyle = palette.bg;
+    ctx.fillRect(x + halfW - 1, y, 2, halfH);
+  });
+
+  // Minimalist Footer Stamp
+  const footerCenterY = canvasH - footerH / 2;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const cleanCaption = (caption || '').trim().toUpperCase();
+  const dateStr = new Date().toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+  }).toUpperCase();
+
+  if (cleanCaption && showDate) {
+    ctx.fillStyle = palette.text;
+    ctx.font = '500 22px "JetBrains Mono", monospace';
+    ctx.fillText(cleanCaption, canvasW / 2, footerCenterY - 14);
+
+    ctx.fillStyle = palette.sub;
+    ctx.font = '400 15px "JetBrains Mono", monospace';
+    ctx.fillText(dateStr, canvasW / 2, footerCenterY + 18);
+  } else if (cleanCaption || showDate) {
+    ctx.fillStyle = palette.text;
+    ctx.font = '500 20px "JetBrains Mono", monospace';
+    ctx.fillText(cleanCaption || dateStr, canvasW / 2, footerCenterY);
+  }
+}
+
+// UI Event Listeners
+createRoomBtn.addEventListener('click', () => {
+  enterRoom(generateRoomCode());
+});
+
+joinForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  let val = roomCodeInput.value.trim();
+  if (!val) return;
+  try {
+    if (val.includes('room=')) {
+      val = new URL(val).searchParams.get('room') || val;
+    }
+  } catch (_) {}
+  enterRoom(val);
+});
+
+copyLinkBtn.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(window.location.href);
+    copyLinkBtn.textContent = 'Link Copied ✓';
+    setTimeout(() => {
+      copyLinkBtn.textContent = 'Copy Invite Link';
+    }, 1800);
+  } catch (_) {
+    prompt('Copy and share this invite link:', window.location.href);
+  }
+});
+
+swapSidesBtn.addEventListener('click', () => {
+  socket.emit('sync-swap', !state.swapped);
+});
+
+timerToggleBtn.addEventListener('click', () => {
+  state.timerSeconds = state.timerSeconds === 3 ? 5 : 3;
+  timerToggleBtn.textContent = `Timer: ${state.timerSeconds}s`;
+});
+
+startShootBtn.addEventListener('click', () => {
+  if (!state.partnerConnected) return;
+  socket.emit('start-shoot', { timerSeconds: state.timerSeconds });
+});
+
+// Studio Controls
+document.getElementById('layoutOptions').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-layout]');
+  if (!btn) return;
+  document.querySelectorAll('#layoutOptions .seg-btn').forEach((b) => b.classList.remove('active'));
+  btn.classList.add('active');
+  state.studio.layout = btn.dataset.layout;
+  renderStripCanvas();
+});
+
+document.getElementById('filterOptions').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-filter]');
+  if (!btn) return;
+  document.querySelectorAll('#filterOptions .seg-btn').forEach((b) => b.classList.remove('active'));
+  btn.classList.add('active');
+  state.studio.filter = btn.dataset.filter;
+  renderStripCanvas();
+});
+
+document.getElementById('frameOptions').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-frame]');
+  if (!btn) return;
+  document.querySelectorAll('#frameOptions .swatch').forEach((b) => b.classList.remove('active'));
+  btn.classList.add('active');
+  state.studio.frame = btn.dataset.frame;
+  renderStripCanvas();
+});
+
+captionInput.addEventListener('input', () => {
+  state.studio.caption = captionInput.value;
+  renderStripCanvas();
+});
+
+dateToggle.addEventListener('change', () => {
+  state.studio.showDate = dateToggle.checked;
+  renderStripCanvas();
+});
+
+downloadBtn.addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.download = `duo-booth-${state.roomId || 'strip'}.png`;
+  link.href = stripCanvas.toDataURL('image/png');
+  link.click();
+});
+
+retakeBtn.addEventListener('click', () => {
+  socket.emit('retake-session');
+});
+
+// Boot: Auto-join if ?room= is in URL, else preview camera on landing
+window.addEventListener('DOMContentLoaded', async () => {
+  const params = new URLSearchParams(window.location.search);
+  const roomParam = params.get('room');
+  if (roomParam) {
+    await enterRoom(roomParam);
+  } else {
+    initCamera().catch(() => {});
+  }
+});
+```
+
+---
+
+### How to Run & Test It Right Now
+
+1. **Install & start locally:**
+   ```bash
+   mkdir duo-booth && cd duo-booth
+   # save package.json, server.js, and public/*
+   npm install
+   npm start
+   ```
+2. **Test locally in two tabs:**
+   - Open `http://localhost:3000` → click **Create Booth Room** → click **Copy Invite Link**.
+   - Open a second browser tab with that copied URL. Both feeds connect live side-by-side.
+3. **Test across two different phones/networks (important: HTTPS needed for camera):**
+   - Browsers block webcam access on non-`localhost` HTTP links. To test on a real phone immediately, expose port `3000` over HTTPS using Cloudflare Tunnel (no account needed):
+     ```bash
+     npx cloudflared tunnel --url http://localhost:3000
+     ```
+   - Open the generated `https://....trycloudflare.com` link, create a room, and send the invite link to your phone or friend!
+4. **Deploy permanently for free:**
+   - Push this folder to GitHub and deploy as a **Web Service** on **Render** or **Railway** (both give automatic HTTPS + WebSocket support out of the box).
+
+---
+
+If you want to extend it next, tell me what you'd like to add—such as **optional TURN server config** (for super strict corporate/campus Wi-Fi), **animated GIF/boomerang export**, **custom stickers/frames**, or **deploying it to a React/Next.js stack**.

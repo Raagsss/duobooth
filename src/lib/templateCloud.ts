@@ -19,15 +19,25 @@ import type {
   TemplateAudience,
   TemplateLayerMode,
 } from '../types/booth';
-import { OperationType, auth, db, handleFirestoreError } from './firebase';
+import { OperationType, auth, db, handleFirestoreError, isQuotaExceededError } from './firebase';
+import { deleteCacheRecord, readCacheRecord, writeCacheRecord } from './localCache';
 
 const MAX_CHUNK_CHARS = 220_000;
 const MAX_CHUNKS = 8; // ~1.76M base64 chars (~1.3MB binary) max per template image
-const MAX_TEMPLATE_DOCS = 40;
-const MAX_FEEDBACK_DOCS = 60;
+const MAX_TEMPLATE_DOCS = 25;
+const MAX_FEEDBACK_DOCS = 25;
+
+const TEMPLATES_CACHE_KEY = 'templates:list';
+const TEMPLATES_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const FEEDBACK_CACHE_KEY = 'feedback:list';
+const FEEDBACK_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 // In-memory cache keyed by `${templateId}:${updatedAt}` so switching views never re-downloads image chunks
 const imageCache = new Map<string, string>();
+
+function imageCacheStorageKey(cacheKey: string): string {
+  return `tplimg:${cacheKey}`;
+}
 
 function randomId(prefix: string): string {
   const bytes = new Uint8Array(8);
@@ -173,6 +183,12 @@ async function fetchImageDataUrlFromChunks(
   const cached = imageCache.get(cacheKey);
   if (cached) return cached;
 
+  const stored = await readCacheRecord<string>(imageCacheStorageKey(cacheKey));
+  if (stored?.value) {
+    imageCache.set(cacheKey, stored.value);
+    return stored.value;
+  }
+
   const chunksPath = `templates/${templateId}/imageChunks`;
   try {
     const q = query(
@@ -190,13 +206,30 @@ async function fetchImageDataUrlFromChunks(
     const combined = ordered.map((c) => c.data).join('');
     const dataUrl = `data:${mime};base64,${combined}`;
     imageCache.set(cacheKey, dataUrl);
+    await writeCacheRecord(imageCacheStorageKey(cacheKey), dataUrl);
     return dataUrl;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, chunksPath);
   }
 }
 
-export async function fetchCloudTemplates(): Promise<CustomTemplate[]> {
+export async function fetchCloudTemplates(options?: { forceRefresh?: boolean }): Promise<CustomTemplate[]> {
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const cachedList = await readCacheRecord<CustomTemplate[]>(TEMPLATES_CACHE_KEY);
+
+  if (
+    !forceRefresh &&
+    cachedList &&
+    Date.now() - cachedList.savedAt < TEMPLATES_CACHE_TTL_MS
+  ) {
+    cachedList.value.forEach((tpl) => {
+      if (tpl.imageUrl) {
+        imageCache.set(`${tpl.id}:${tpl.updatedAt}`, tpl.imageUrl);
+      }
+    });
+    return cachedList.value;
+  }
+
   const path = 'templates';
   try {
     const q = query(
@@ -251,8 +284,18 @@ export async function fetchCloudTemplates(): Promise<CustomTemplate[]> {
       })
     );
 
+    await writeCacheRecord(TEMPLATES_CACHE_KEY, results);
     return results;
   } catch (err) {
+    // On quota exhaustion or offline blips, serve any previously cached templates cleanly
+    if (cachedList && cachedList.value.length > 0) {
+      return cachedList.value;
+    }
+    if (isQuotaExceededError(err)) {
+      throw new Error(
+        'Today’s free database read limit has been reached. It resets automatically at midnight Pacific.'
+      );
+    }
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
@@ -325,9 +368,7 @@ export async function createCloudTemplate(payload: CreateTemplatePayload): Promi
     await batch.commit();
 
     const nowIso = new Date().toISOString();
-    imageCache.set(`${templateId}:${nowIso}`, optimized.dataUrl);
-
-    return {
+    const created: CustomTemplate = {
       id: templateId,
       ownerId: cleanOwnerId,
       name: cleanName,
@@ -341,6 +382,15 @@ export async function createCloudTemplate(payload: CreateTemplatePayload): Promi
       createdAt: nowIso,
       updatedAt: nowIso,
     };
+
+    const newKey = `${templateId}:${nowIso}`;
+    imageCache.set(newKey, optimized.dataUrl);
+    await writeCacheRecord(imageCacheStorageKey(newKey), optimized.dataUrl);
+    const prevList = await readCacheRecord<CustomTemplate[]>(TEMPLATES_CACHE_KEY);
+    const nextList = [created, ...(prevList?.value ?? []).filter((t) => t.id !== templateId)];
+    await writeCacheRecord(TEMPLATES_CACHE_KEY, nextList);
+
+    return created;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -433,9 +483,7 @@ export async function updateCloudTemplate(
     await batch.commit();
 
     const nowIso = new Date().toISOString();
-    imageCache.set(`${existing.id}:${nowIso}`, nextImageUrl);
-
-    return {
+    const updated: CustomTemplate = {
       ...existing,
       name: cleanName,
       width: nextWidth,
@@ -447,6 +495,18 @@ export async function updateCloudTemplate(
       imageUrl: nextImageUrl,
       updatedAt: nowIso,
     };
+
+    const newKey = `${existing.id}:${nowIso}`;
+    imageCache.set(newKey, nextImageUrl);
+    await writeCacheRecord(imageCacheStorageKey(newKey), nextImageUrl);
+    const prevList = await readCacheRecord<CustomTemplate[]>(TEMPLATES_CACHE_KEY);
+    if (prevList) {
+      const nextList = prevList.value.map((t) => (t.id === existing.id ? updated : t));
+      nextList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      await writeCacheRecord(TEMPLATES_CACHE_KEY, nextList);
+    }
+
+    return updated;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -462,6 +522,18 @@ export async function deleteCloudTemplate(templateId: string): Promise<void> {
     oldChunksSnap.docs.forEach((d) => batch.delete(d.ref));
     batch.delete(doc(db, 'templates', templateId));
     await batch.commit();
+
+    const prevList = await readCacheRecord<CustomTemplate[]>(TEMPLATES_CACHE_KEY);
+    if (prevList) {
+      const removed = prevList.value.find((t) => t.id === templateId);
+      if (removed) {
+        await deleteCacheRecord(imageCacheStorageKey(`${removed.id}:${removed.updatedAt}`));
+      }
+      await writeCacheRecord(
+        TEMPLATES_CACHE_KEY,
+        prevList.value.filter((t) => t.id !== templateId)
+      );
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -523,7 +595,17 @@ export async function migrateLocalTemplatesToCloud(locals: CustomTemplate[]): Pr
 }
 
 // ---------- Cloud Feedback ----------
-export async function fetchCloudFeedback(): Promise<FeedbackEntry[]> {
+export async function fetchCloudFeedback(options?: { forceRefresh?: boolean }): Promise<FeedbackEntry[]> {
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const cached = await readCacheRecord<FeedbackEntry[]>(FEEDBACK_CACHE_KEY);
+  if (
+    !forceRefresh &&
+    cached &&
+    Date.now() - cached.savedAt < FEEDBACK_CACHE_TTL_MS
+  ) {
+    return cached.value;
+  }
+
   const path = 'feedback';
   try {
     const q = query(
@@ -545,8 +627,18 @@ export async function fetchCloudFeedback(): Promise<FeedbackEntry[]> {
         createdAt: timestampToIso(data.createdAt),
       };
     });
-    return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const sorted = entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    await writeCacheRecord(FEEDBACK_CACHE_KEY, sorted);
+    return sorted;
   } catch (err) {
+    if (cached && cached.value.length > 0) {
+      return cached.value;
+    }
+    if (isQuotaExceededError(err)) {
+      throw new Error(
+        'Today’s free database read limit has been reached. It resets automatically at midnight Pacific.'
+      );
+    }
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
@@ -583,7 +675,7 @@ export async function createCloudFeedback(input: {
       createdAt: serverTimestamp(),
     });
 
-    return {
+    const entry: FeedbackEntry = {
       id: feedbackId,
       name,
       rating,
@@ -591,6 +683,10 @@ export async function createCloudFeedback(input: {
       mode,
       createdAt: new Date().toISOString(),
     };
+
+    const cached = await readCacheRecord<FeedbackEntry[]>(FEEDBACK_CACHE_KEY);
+    await writeCacheRecord(FEEDBACK_CACHE_KEY, [entry, ...(cached?.value ?? [])]);
+    return entry;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -600,6 +696,13 @@ export async function deleteCloudFeedback(feedbackId: string): Promise<void> {
   const path = `feedback/${feedbackId}`;
   try {
     await deleteDoc(doc(db, 'feedback', feedbackId));
+    const cached = await readCacheRecord<FeedbackEntry[]>(FEEDBACK_CACHE_KEY);
+    if (cached) {
+      await writeCacheRecord(
+        FEEDBACK_CACHE_KEY,
+        cached.value.filter((item) => item.id !== feedbackId)
+      );
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

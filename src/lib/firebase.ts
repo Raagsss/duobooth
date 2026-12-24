@@ -47,11 +47,35 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Validate live Firestore connectivity on startup
+export function isQuotaExceededError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : '';
+  return (
+    code === 'resource-exhausted' ||
+    msg.includes('Quota limit exceeded') ||
+    msg.includes('Quota exceeded') ||
+    msg.includes('RESOURCE_EXHAUSTED')
+  );
+}
+
+// Validate live Firestore connectivity once per session to preserve free-tier daily read units
 async function testConnection() {
+  if (typeof window === 'undefined') return;
+  const flag = 'duobooth.connChecked';
+  try {
+    if (window.sessionStorage.getItem(flag) === '1') return;
+    window.sessionStorage.setItem(flag, '1');
+  } catch {
+    // Ignore storage errors
+  }
+
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    if (isQuotaExceededError(error)) return;
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
     }

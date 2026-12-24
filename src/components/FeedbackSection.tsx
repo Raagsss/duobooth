@@ -58,13 +58,18 @@ export function FeedbackSection() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [justSubmitted, setJustSubmitted] = useState(false);
 
-  const fetchFeedback = useCallback(async () => {
+  const fetchFeedback = useCallback(async (forceRefresh = false) => {
     try {
       setLoadError(null);
-      const list = await fetchCloudFeedback();
+      const list = await fetchCloudFeedback({ forceRefresh });
       setEntries(list);
-    } catch {
-      setLoadError('Unable to load user feedback right now.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      setLoadError(
+        msg.includes('midnight Pacific')
+          ? msg
+          : 'Unable to load user feedback right now.'
+      );
     } finally {
       setLoading(false);
     }
@@ -266,7 +271,9 @@ export function FeedbackSection() {
           <p className="text-[14px] text-[var(--muted)]">{loadError}</p>
           <button
             type="button"
-            onClick={fetchFeedback}
+            onClick={() => {
+              void fetchFeedback(true);
+            }}
             className="h-10 cursor-pointer rounded-full border border-[var(--border-strong)] bg-[var(--bg)] px-5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)]"
           >
             Try again

@@ -5,7 +5,9 @@ interface HeaderProps {
   view: ViewMode;
   roomId: string | null;
   isSolo: boolean;
+  isSignedIn: boolean;
   isAdmin: boolean;
+  adminChecking?: boolean;
   partnerConnected: boolean;
   copied: boolean;
   onGoHome: () => void;
@@ -19,7 +21,9 @@ export function Header({
   view,
   roomId,
   isSolo,
+  isSignedIn,
   isAdmin,
+  adminChecking = false,
   partnerConnected,
   copied,
   onGoHome,
@@ -116,7 +120,7 @@ export function Header({
               ) : (
                 <>
                   <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>Admin</span>
+                  <span>{isSignedIn ? (adminChecking ? 'Checking…' : 'Account') : 'Admin'}</span>
                 </>
               )}
             </button>
@@ -153,16 +157,27 @@ export function Header({
             </button>
           ) : (
             <div className="flex items-center gap-2">
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={onOpenTemplates}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--ink)] hover:text-white active:scale-[0.98] md:hidden"
-                >
-                  <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
-                  <span>Upload</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onOpenTemplates}
+                className={
+                  isAdmin
+                    ? 'inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--ink)] hover:text-white active:scale-[0.98] md:hidden'
+                    : 'inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)] active:scale-[0.98] md:hidden'
+                }
+              >
+                {isAdmin ? (
+                  <>
+                    <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
+                    <span>Upload</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>{isSignedIn ? (adminChecking ? 'Checking…' : 'Account') : 'Admin'}</span>
+                  </>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={onCreateRoom}

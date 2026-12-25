@@ -64,7 +64,7 @@ function buildIceConfig(): RTCConfiguration {
 const ICE_CONFIG = buildIceConfig();
 
 export default function App() {
-  const { isAdmin } = useAuth();
+  const { user, isAdmin, adminChecking, adminError } = useAuth();
   const [view, setView] = useState<ViewMode>('landing');
   const [roomId, setRoomId] = useState<string | null>(null);
   const [isSolo, setIsSolo] = useState(false);
@@ -1283,7 +1283,9 @@ export default function App() {
         view={view}
         roomId={roomId}
         isSolo={isSolo}
+        isSignedIn={Boolean(user)}
         isAdmin={isAdmin}
+        adminChecking={adminChecking}
         partnerConnected={partnerConnected}
         copied={copied}
         onGoHome={handleLeaveRoom}
@@ -1298,7 +1300,10 @@ export default function App() {
           localStream={localStream}
           cameraError={cameraError}
           roomError={roomError}
+          isSignedIn={Boolean(user)}
           isAdmin={isAdmin}
+          adminChecking={adminChecking}
+          adminError={adminError}
           templates={customTemplates}
           templatesLoading={templatesLoading}
           onCreateRoom={handleCreateRoom}

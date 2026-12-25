@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -14,7 +15,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, limit, query } from 'firebase/firestore';
+import { collection, getDocs, limit, query } from 'firebase/firestore';
 import { auth, db, googleProvider, isQuotaExceededError } from '../lib/firebase';
 
 interface AuthContextValue {
@@ -32,6 +33,8 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const SESSION_ADMIN_KEY = 'duobooth.adminCheck';
+const SESSION_ADMIN_TTL_MS = 30 * 60 * 1000; // UI display hint only; real writes are always enforced by Firestore rules
 
 function isEmbeddedFrame(): boolean {
   if (typeof window === 'undefined') return false;
@@ -55,13 +58,58 @@ function getErrorCode(err: unknown): string {
   return '';
 }
 
+function readSessionAdminHint(uid: string): boolean | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_ADMIN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { uid?: string; isAdmin?: boolean; at?: number };
+    if (
+      parsed.uid === uid &&
+      typeof parsed.isAdmin === 'boolean' &&
+      typeof parsed.at === 'number' &&
+      Date.now() - parsed.at < SESSION_ADMIN_TTL_MS
+    ) {
+      return parsed.isAdmin;
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  return null;
+}
+
+function writeSessionAdminHint(uid: string, isAdmin: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      SESSION_ADMIN_KEY,
+      JSON.stringify({ uid, isAdmin, at: Date.now() })
+    );
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+function clearSessionAdminHint(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(SESSION_ADMIN_KEY);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+const QUOTA_MSG =
+  'Today’s free database read limit has been reached. Your sign-in worked — admin access will verify automatically once quota resets at midnight Pacific.';
+
 async function verifyAdminAccess(
   targetUser: User
-): Promise<{ isAdmin: boolean; error: string | null }> {
+): Promise<{ isAdmin: boolean; error: string | null; cacheable: boolean }> {
   if (!targetUser.emailVerified) {
     return {
       isAdmin: false,
       error: 'Your Google email address is not verified yet.',
+      cacheable: false,
     };
   }
 
@@ -72,35 +120,17 @@ async function verifyAdminAccess(
     return {
       isAdmin: false,
       error: `Could not verify your sign-in token${code ? ` (${code})` : ''}. Try signing out and back in.`,
+      cacheable: false,
     };
   }
 
-  try {
-    const snap = await getDoc(doc(db, 'admins', targetUser.uid));
-    if (snap.exists()) {
-      return { isAdmin: true, error: null };
-    }
-  } catch (err) {
-    if (isQuotaExceededError(err)) {
-      return {
-        isAdmin: false,
-        error:
-          'Today’s free database read limit has been reached. It resets automatically at midnight Pacific.',
-      };
-    }
-  }
-
-  // Only the verified admin passes the admins collection list rule (zero email exposure in client bundle)
+  // Single Firestore rule check (isAdmin() checks both bootstrapped admin and /admins/{uid})
   try {
     await getDocs(query(collection(db, 'admins'), limit(1)));
-    return { isAdmin: true, error: null };
+    return { isAdmin: true, error: null, cacheable: true };
   } catch (firstErr) {
     if (isQuotaExceededError(firstErr)) {
-      return {
-        isAdmin: false,
-        error:
-          'Today’s free database read limit has been reached. It resets automatically at midnight Pacific.',
-      };
+      return { isAdmin: false, error: QUOTA_MSG, cacheable: false };
     }
 
     const firstCode = getErrorCode(firstErr);
@@ -109,22 +139,20 @@ async function verifyAdminAccess(
       try {
         await targetUser.getIdToken(true);
         await getDocs(query(collection(db, 'admins'), limit(1)));
-        return { isAdmin: true, error: null };
+        return { isAdmin: true, error: null, cacheable: true };
       } catch (retryErr) {
         if (isQuotaExceededError(retryErr)) {
-          return {
-            isAdmin: false,
-            error:
-              'Today’s free database read limit has been reached. It resets automatically at midnight Pacific.',
-          };
+          return { isAdmin: false, error: QUOTA_MSG, cacheable: false };
         }
         const retryCode = getErrorCode(retryErr);
         if (retryCode === 'permission-denied') {
-          return { isAdmin: false, error: null };
+          // Never cache false so a transient denial or later role grant never locks out the admin
+          return { isAdmin: false, error: null, cacheable: false };
         }
         return {
           isAdmin: false,
           error: `Could not confirm admin access (${retryCode || 'unknown'}). Check your connection and retry.`,
+          cacheable: false,
         };
       }
     }
@@ -133,12 +161,14 @@ async function verifyAdminAccess(
       return {
         isAdmin: false,
         error: `Cloud database is temporarily unreachable (${firstCode}). Click Retry to check admin access.`,
+        cacheable: false,
       };
     }
 
     return {
       isAdmin: false,
       error: `Could not verify admin access (${firstCode || 'error'}). Click Retry.`,
+      cacheable: false,
     };
   }
 }
@@ -152,20 +182,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const runAdminCheck = useCallback(async (targetUser: User | null) => {
+  const inflightRef = useRef<{ uid: string; promise: Promise<void> } | null>(null);
+  const checkSeqRef = useRef(0);
+
+  const runAdminCheck = useCallback(async (targetUser: User | null, force = false) => {
     if (!targetUser) {
+      checkSeqRef.current += 1;
+      clearSessionAdminHint();
       setIsAdmin(false);
       setAdminError(null);
       setAdminChecking(false);
       return;
     }
 
-    setAdminChecking(true);
-    setAdminError(null);
-    const result = await verifyAdminAccess(targetUser);
-    setIsAdmin(result.isAdmin);
-    setAdminError(result.error);
-    setAdminChecking(false);
+    if (!force) {
+      // Only trust a positive UI hint; never lock a user out via a cached negative result
+      const hint = readSessionAdminHint(targetUser.uid);
+      if (hint === true) {
+        setIsAdmin(true);
+        setAdminError(null);
+        setAdminChecking(false);
+        return;
+      }
+      if (hint === false) {
+        clearSessionAdminHint();
+      }
+      if (inflightRef.current && inflightRef.current.uid === targetUser.uid) {
+        await inflightRef.current.promise;
+        return;
+      }
+    } else {
+      clearSessionAdminHint();
+    }
+
+    const seq = ++checkSeqRef.current;
+
+    const work = (async () => {
+      setAdminChecking(true);
+      setAdminError(null);
+      const result = await verifyAdminAccess(targetUser);
+      if (seq !== checkSeqRef.current) return;
+      if (result.cacheable && result.isAdmin) {
+        writeSessionAdminHint(targetUser.uid, true);
+      } else {
+        clearSessionAdminHint();
+      }
+      setIsAdmin(result.isAdmin);
+      setAdminError(result.error);
+      setAdminChecking(false);
+    })();
+
+    inflightRef.current = { uid: targetUser.uid, promise: work };
+    try {
+      await work;
+    } finally {
+      if (inflightRef.current?.promise === work) {
+        inflightRef.current = null;
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -176,7 +250,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!active || !res?.user) return;
         setUser(res.user);
         setAuthError(null);
-        await runAdminCheck(res.user);
+        await runAdminCheck(res.user, true);
       })
       .catch((err) => {
         if (!active) return;
@@ -184,7 +258,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (code === 'auth/unauthorized-domain') {
           setAuthError(getUnauthorizedDomainMessage());
         } else if (code && code !== 'auth/null-user') {
-          setAuthError(`Google sign-in could not be completed (${code}). Allow popups for this site and try again.`);
+          setAuthError(
+            `Google sign-in could not be completed (${code}). Allow popups for this site and try again.`
+          );
         }
       });
 
@@ -204,10 +280,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
+    clearSessionAdminHint();
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       setUser(cred.user);
-      await runAdminCheck(cred.user);
+      await runAdminCheck(cred.user, true);
       setAuthReady(true);
       if (!cred.user.emailVerified) {
         setAuthError('Your Google email address needs to be verified before signing in.');
@@ -261,6 +338,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthBusy(true);
     setAuthError(null);
     setAdminError(null);
+    clearSessionAdminHint();
     try {
       await signOut(auth);
       setUser(null);
@@ -273,7 +351,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const recheckAdmin = useCallback(async () => {
-    await runAdminCheck(auth.currentUser);
+    clearSessionAdminHint();
+    await runAdminCheck(auth.currentUser, true);
   }, [runAdminCheck]);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);

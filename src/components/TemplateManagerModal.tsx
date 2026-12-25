@@ -872,19 +872,17 @@ export function TemplateManagerModal({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                {adminError && (
-                  <button
-                    type="button"
-                    disabled={adminChecking}
-                    onClick={() => {
-                      void recheckAdmin();
-                    }}
-                    className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--ink)] px-4 text-[13px] font-medium text-white hover:opacity-88 disabled:opacity-50"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.85} />
-                    <span>Retry</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={adminChecking}
+                  onClick={() => {
+                    void recheckAdmin();
+                  }}
+                  className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--ink)] px-4 text-[13px] font-medium text-white hover:opacity-88 disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.85} />
+                  <span>{adminError ? 'Retry' : 'Check again'}</span>
+                </button>
                 <button
                   type="button"
                   disabled={authBusy}
@@ -957,6 +955,15 @@ export function TemplateManagerModal({
                 Load
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={resetEditor}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--ink)] bg-[var(--surface)] px-3.5 text-[12px] font-medium text-[var(--ink)] transition-colors duration-150 hover:bg-[var(--ink)] hover:text-white"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>New template</span>
+            </button>
 
             <button
               type="button"
@@ -1588,6 +1595,15 @@ export function TemplateManagerModal({
                         ? `Save & use (${sanitizeIdInput(ownerDraft) || ownerId})`
                         : `Save template (${sanitizeIdInput(ownerDraft) || ownerId})`}
                 </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={resetEditor}
+                  className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-4 text-[12px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>Add another template</span>
+                </button>
               </div>
             </>
           )}
@@ -1613,9 +1629,21 @@ export function TemplateManagerModal({
               <p className="text-[12px] font-medium text-[var(--muted)]">
                 Published in cloud (all users)
               </p>
-              <span className="font-mono-num text-[11px] text-[var(--muted)]">
-                {templates.length} {templates.length === 1 ? 'template' : 'templates'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono-num text-[11px] text-[var(--muted)]">
+                  {templates.length} {templates.length === 1 ? 'template' : 'templates'}
+                </span>
+                {imageDataUrl && (
+                  <button
+                    type="button"
+                    onClick={resetEditor}
+                    className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--ink)]"
+                  >
+                    <Plus className="h-3 w-3" strokeWidth={2} />
+                    <span>Add</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {loading ? (

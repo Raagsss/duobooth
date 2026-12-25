@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, CameraOff, Lock, RefreshCw, Upload, User } from 'lucide-react';
+import { ArrowUpRight, CameraOff, Lock, Plus, RefreshCw, Upload, User } from 'lucide-react';
 import { FeedbackSection } from './FeedbackSection';
 import {
   getAudienceLabel,
@@ -12,7 +12,10 @@ interface LandingViewProps {
   localStream: MediaStream | null;
   cameraError: string | null;
   roomError: string | null;
+  isSignedIn: boolean;
   isAdmin: boolean;
+  adminChecking?: boolean;
+  adminError: string | null;
   templates: CustomTemplate[];
   templatesLoading: boolean;
   onCreateRoom: () => void;
@@ -27,7 +30,10 @@ export function LandingView({
   localStream,
   cameraError,
   roomError,
+  isSignedIn,
   isAdmin,
+  adminChecking = false,
+  adminError,
   templates,
   templatesLoading,
   onCreateRoom,
@@ -151,6 +157,24 @@ export function LandingView({
                     <span>Upload your own</span>
                   </button>
                 </>
+              ) : isSignedIn ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-[13px] text-[var(--muted)]">
+                    {adminChecking
+                      ? 'Signed in · Checking admin access…'
+                      : adminError
+                        ? `Signed in · ${adminError}`
+                        : 'Signed in · Standard access'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenTemplates}
+                    className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[13px] font-medium text-[var(--ink)] underline-offset-4 hover:underline"
+                  >
+                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>{adminError ? 'Check access' : 'Account'}</span>
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -317,16 +341,25 @@ export function LandingView({
                 {filteredTemplates.length} {filteredTemplates.length === 1 ? 'template' : 'templates'}
               </span>
             </p>
-            {isAdmin && (
+            {isAdmin ? (
               <button
                 type="button"
                 onClick={onOpenTemplates}
                 className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(17,17,16,0.16)] transition-all duration-150 hover:opacity-88 active:scale-[0.98]"
               >
                 <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>Upload your own</span>
+                <span>Add template</span>
               </button>
-            )}
+            ) : isSignedIn && adminError ? (
+              <button
+                type="button"
+                onClick={onOpenTemplates}
+                className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.85} />
+                <span>Check admin access</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -427,6 +460,31 @@ export function LandingView({
                 </button>
               );
             })}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenTemplates}
+                className="group flex cursor-pointer flex-col gap-4 text-left focus-visible:rounded-[14px]"
+              >
+                <div className="flex h-[280px] w-full flex-col items-center justify-center gap-3 rounded-[14px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-5 text-[var(--muted)] transition-colors duration-150 group-hover:border-[var(--ink)] group-hover:bg-[var(--surface-muted)] group-hover:text-[var(--ink)]">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] transition-colors duration-150 group-hover:border-[var(--ink)]">
+                    <Plus className="h-5 w-5" strokeWidth={1.85} />
+                  </div>
+                  <span className="font-display text-[15px] font-semibold">Add new template</span>
+                  <span className="text-[12px]">PNG, JPEG, or WebP frame</span>
+                </div>
+                <div className="space-y-1 px-0.5">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h3 className="font-display text-[16px] font-semibold text-[var(--ink)] underline-offset-4 group-hover:underline">
+                      Upload template
+                    </h3>
+                    <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--muted)]">
+                      Admin
+                    </span>
+                  </div>
+                </div>
+              </button>
+            )}
           </div>
         )}
       </section>

@@ -64,7 +64,7 @@ function buildIceConfig(): RTCConfiguration {
 const ICE_CONFIG = buildIceConfig();
 
 export default function App() {
-  const { user, isAdmin, adminChecking, adminError } = useAuth();
+  const { user, isAdmin, adminChecking, adminError, authBusy, signOutUser } = useAuth();
   const [view, setView] = useState<ViewMode>('landing');
   const [roomId, setRoomId] = useState<string | null>(null);
   const [isSolo, setIsSolo] = useState(false);
@@ -1284,6 +1284,7 @@ export default function App() {
         roomId={roomId}
         isSolo={isSolo}
         isSignedIn={Boolean(user)}
+        userEmail={user?.email ?? null}
         isAdmin={isAdmin}
         adminChecking={adminChecking}
         partnerConnected={partnerConnected}
@@ -1293,6 +1294,9 @@ export default function App() {
         onCreateRoom={handleCreateRoom}
         onCopyLink={handleCopyLink}
         onOpenTemplates={() => setTemplateManagerOpen(true)}
+        onSignOut={() => {
+          void signOutUser();
+        }}
       />
 
       {view === 'landing' && (
@@ -1301,9 +1305,11 @@ export default function App() {
           cameraError={cameraError}
           roomError={roomError}
           isSignedIn={Boolean(user)}
+          userEmail={user?.email ?? null}
           isAdmin={isAdmin}
           adminChecking={adminChecking}
           adminError={adminError}
+          authBusy={authBusy}
           templates={customTemplates}
           templatesLoading={templatesLoading}
           onCreateRoom={handleCreateRoom}
@@ -1312,6 +1318,9 @@ export default function App() {
           onJoinRoom={enterRoom}
           onRetryCamera={initCamera}
           onOpenTemplates={() => setTemplateManagerOpen(true)}
+          onSignOut={() => {
+            void signOutUser();
+          }}
         />
       )}
 

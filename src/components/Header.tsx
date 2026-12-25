@@ -1,4 +1,4 @@
-import { Check, Copy, Lock, PhoneOff, Upload } from 'lucide-react';
+import { Check, Copy, Lock, LogOut, PhoneOff, Upload } from 'lucide-react';
 import type { ViewMode } from '../types/booth';
 
 interface HeaderProps {
@@ -6,6 +6,7 @@ interface HeaderProps {
   roomId: string | null;
   isSolo: boolean;
   isSignedIn: boolean;
+  userEmail?: string | null;
   isAdmin: boolean;
   adminChecking?: boolean;
   partnerConnected: boolean;
@@ -15,6 +16,7 @@ interface HeaderProps {
   onCreateRoom: () => void;
   onCopyLink: () => void;
   onOpenTemplates: () => void;
+  onSignOut?: () => void;
 }
 
 export function Header({
@@ -22,6 +24,7 @@ export function Header({
   roomId,
   isSolo,
   isSignedIn,
+  userEmail = null,
   isAdmin,
   adminChecking = false,
   partnerConnected,
@@ -31,6 +34,7 @@ export function Header({
   onCreateRoom,
   onCopyLink,
   onOpenTemplates,
+  onSignOut,
 }: HeaderProps) {
   const isInSolo = view !== 'landing' && isSolo;
   const isInRoom = view !== 'landing' && !isSolo && Boolean(roomId);
@@ -124,6 +128,17 @@ export function Header({
                 </>
               )}
             </button>
+            {isSignedIn && onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                title={userEmail ? `Signed in as ${userEmail}` : 'Sign out'}
+                className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
+              >
+                <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Sign out</span>
+              </button>
+            )}
           </nav>
         )}
 

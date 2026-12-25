@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, CameraOff, Lock, Plus, RefreshCw, Upload, User } from 'lucide-react';
+import { ArrowUpRight, CameraOff, Lock, LogOut, Plus, RefreshCw, Upload, User } from 'lucide-react';
 import { FeedbackSection } from './FeedbackSection';
 import {
   getAudienceLabel,
@@ -13,9 +13,11 @@ interface LandingViewProps {
   cameraError: string | null;
   roomError: string | null;
   isSignedIn: boolean;
+  userEmail?: string | null;
   isAdmin: boolean;
   adminChecking?: boolean;
   adminError: string | null;
+  authBusy?: boolean;
   templates: CustomTemplate[];
   templatesLoading: boolean;
   onCreateRoom: () => void;
@@ -24,6 +26,7 @@ interface LandingViewProps {
   onJoinRoom: (codeOrLink: string) => void;
   onRetryCamera: () => void;
   onOpenTemplates: () => void;
+  onSignOut?: () => void;
 }
 
 export function LandingView({
@@ -31,9 +34,11 @@ export function LandingView({
   cameraError,
   roomError,
   isSignedIn,
+  userEmail = null,
   isAdmin,
   adminChecking = false,
   adminError,
+  authBusy = false,
   templates,
   templatesLoading,
   onCreateRoom,
@@ -42,6 +47,7 @@ export function LandingView({
   onJoinRoom,
   onRetryCamera,
   onOpenTemplates,
+  onSignOut,
 }: LandingViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [joinInput, setJoinInput] = useState('');
@@ -146,7 +152,7 @@ export function LandingView({
               {isAdmin ? (
                 <>
                   <span className="text-[13px] text-[var(--muted)]">
-                    Signed in as admin · Publish PNG, JPEG, or WebP frames for all users.
+                    Signed in{userEmail ? ` as ${userEmail}` : ''} · Admin
                   </span>
                   <button
                     type="button"
@@ -154,17 +160,29 @@ export function LandingView({
                     className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border border-[var(--ink)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(17,17,16,0.06)] transition-colors duration-150 hover:bg-[var(--ink)] hover:text-white active:scale-[0.98]"
                   >
                     <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-                    <span>Upload your own</span>
+                    <span>Add template</span>
                   </button>
+                  {onSignOut && (
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      onClick={onSignOut}
+                      className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)] disabled:opacity-50"
+                    >
+                      <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Sign out</span>
+                    </button>
+                  )}
                 </>
               ) : isSignedIn ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-[13px] text-[var(--muted)]">
+                    Signed in{userEmail ? ` as ${userEmail}` : ''} ·{' '}
                     {adminChecking
-                      ? 'Signed in · Checking admin access…'
+                      ? 'Checking admin access…'
                       : adminError
-                        ? `Signed in · ${adminError}`
-                        : 'Signed in · Standard access'}
+                        ? adminError
+                        : 'Standard access'}
                   </span>
                   <button
                     type="button"
@@ -174,6 +192,17 @@ export function LandingView({
                     <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>{adminError ? 'Check access' : 'Account'}</span>
                   </button>
+                  {onSignOut && (
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      onClick={onSignOut}
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)] disabled:opacity-50"
+                    >
+                      <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Sign out</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <button

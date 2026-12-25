@@ -178,14 +178,6 @@ export function LandingView({
                   <span className="text-[13px] text-[var(--muted)]">
                     Signed in{userEmail ? ` as ${userEmail}` : ''} · Admin
                   </span>
-                  <button
-                    type="button"
-                    onClick={onOpenTemplates}
-                    className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border border-[var(--ink)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] shadow-[0_1px_2px_rgba(17,17,16,0.06)] transition-colors duration-150 hover:bg-[var(--ink)] hover:text-white active:scale-[0.98]"
-                  >
-                    <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-                    <span>Add template</span>
-                  </button>
                   {onSignOut && (
                     <button
                       type="button"
@@ -412,16 +404,7 @@ export function LandingView({
                 {filteredTemplates.length} {filteredTemplates.length === 1 ? 'template' : 'templates'}
               </span>
             </p>
-            {isAdmin ? (
-              <button
-                type="button"
-                onClick={onOpenTemplates}
-                className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(17,17,16,0.16)] transition-all duration-150 hover:opacity-88 active:scale-[0.98]"
-              >
-                <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>Add template</span>
-              </button>
-            ) : isSignedIn && adminError ? (
+            {isSignedIn && adminError && (
               <button
                 type="button"
                 onClick={onOpenTemplates}
@@ -430,7 +413,7 @@ export function LandingView({
                 <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.85} />
                 <span>Check admin access</span>
               </button>
-            ) : null}
+            )}
           </div>
         </div>
 

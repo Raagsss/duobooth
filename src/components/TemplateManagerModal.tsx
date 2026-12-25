@@ -139,6 +139,7 @@ export function TemplateManagerModal({
     authBusy,
     authError,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     signOutUser,
     recheckAdmin,
   } = useAuth();
@@ -858,6 +859,21 @@ export function TemplateManagerModal({
               >
                 {authBusy ? 'Signing in…' : 'Sign in with Google'}
               </button>
+              <div className="space-y-1.5 text-center text-[12px] text-[var(--muted)]">
+                <p>If nothing opens, allow popups for this site in your browser address bar.</p>
+                {typeof window !== 'undefined' && window.self === window.top && (
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => {
+                      void signInWithGoogleRedirect();
+                    }}
+                    className="cursor-pointer font-medium text-[var(--ink)] underline-offset-4 hover:underline disabled:opacity-50"
+                  >
+                    Try redirect sign-in instead
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div className="space-y-4">

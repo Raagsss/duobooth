@@ -27,6 +27,7 @@ interface AuthContextValue {
   authBusy: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<User | null>;
+  signInWithGoogleRedirect: () => Promise<void>;
   signOutUser: () => Promise<void>;
   recheckAdmin: () => Promise<void>;
   clearAuthError: () => void;
@@ -332,27 +333,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
-        if (!isEmbeddedFrame()) {
-          try {
-            markRedirectPending();
-            await signInWithRedirect(auth, googleProvider);
-            return null;
-          } catch (redirectErr) {
-            consumeRedirectPending();
-            const redirectCode = getErrorCode(redirectErr);
-            if (redirectCode === 'auth/unauthorized-domain') {
-              setAuthError(getUnauthorizedDomainMessage());
-            } else {
-              const suffix = redirectCode ? ` (${redirectCode})` : '';
-              setAuthError(
-                `Your browser blocked the sign-in popup and redirect failed${suffix}. Allow popups for this site and try again.`
-              );
-            }
-            return null;
-          }
-        }
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this site';
         setAuthError(
-          'Your browser blocked the sign-in popup. Allow popups for this site (or open the app in its own browser tab to sign in directly).'
+          isEmbeddedFrame()
+            ? `Your browser blocked the sign-in popup (${code}). Allow popups for this site, or open the app in its own tab to sign in.`
+            : `Your browser blocked the sign-in popup (${code}). Click the popup-blocked icon in your address bar to allow popups for "${host}", then click Sign in with Google again.`
         );
       } else if (code === 'auth/unauthorized-domain') {
         setAuthError(getUnauthorizedDomainMessage());
@@ -368,6 +353,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthBusy(false);
     }
   }, [runAdminCheck]);
+
+  const signInWithGoogleRedirect = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    clearSessionAdminHint();
+    try {
+      markRedirectPending();
+      await signInWithRedirect(auth, googleProvider);
+    } catch (redirectErr) {
+      consumeRedirectPending();
+      const redirectCode = getErrorCode(redirectErr);
+      if (redirectCode === 'auth/unauthorized-domain') {
+        setAuthError(getUnauthorizedDomainMessage());
+      } else {
+        const suffix = redirectCode ? ` (${redirectCode})` : '';
+        setAuthError(
+          `Redirect sign-in failed${suffix}. Allow popups for this site and use Sign in with Google instead.`
+        );
+      }
+      setAuthBusy(false);
+    }
+  }, []);
 
   const signOutUser = useCallback(async () => {
     setAuthBusy(true);
@@ -403,6 +410,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authBusy,
         authError,
         signInWithGoogle,
+        signInWithGoogleRedirect,
         signOutUser,
         recheckAdmin,
         clearAuthError,

@@ -820,22 +820,40 @@ export async function analyzeUploadedTemplateFile(file: File): Promise<TemplateA
     }
   }
 
-  // Otherwise run server-side Vision AI to locate exact outer template boundary & photo windows
-  // (works even on filled reference photobooth strips, tilted twin strips, stamp frames, and JPEGs!)
-  const vision = await analyzeWithVisionApi(normalized.dataUrl, hasTransparency);
+  // Try server-side Vision AI first; fall back cleanly to on-device analysis on static hosting (e.g. Vercel)
+  try {
+    const vision = await analyzeWithVisionApi(normalized.dataUrl, hasTransparency);
 
-  return {
-    imageDataUrl: normalized.dataUrl,
-    width: normalized.width,
-    height: normalized.height,
-    hasTransparency: vision.hasTransparency,
-    layerMode: vision.layerMode,
-    method: 'vision-ai',
-    templateBounds: vision.templateBounds,
-    suggestedName: vision.suggestedName,
-    slots: vision.slots,
-    note: vision.note,
-  };
+    return {
+      imageDataUrl: normalized.dataUrl,
+      width: normalized.width,
+      height: normalized.height,
+      hasTransparency: vision.hasTransparency,
+      layerMode: vision.layerMode,
+      method: 'vision-ai',
+      templateBounds: vision.templateBounds,
+      suggestedName: vision.suggestedName,
+      slots: vision.slots,
+      note: vision.note,
+    };
+  } catch {
+    const fallback = analyzeImagePixels(img);
+    const snapped =
+      fallback.slots.length > 0 && fallback.method !== 'suggested-grid'
+        ? await snapSlotsToPixelEdges(normalized.dataUrl, fallback.slots, fallback.hasTransparency)
+        : fallback.slots;
+    return {
+      imageDataUrl: normalized.dataUrl,
+      width: normalized.width,
+      height: normalized.height,
+      hasTransparency: fallback.hasTransparency,
+      layerMode: fallback.layerMode,
+      method: fallback.method,
+      templateBounds: fallback.hasTransparency ? detectAlphaOuterBounds(img) : FULL_BOUNDS,
+      slots: snapped,
+      note: `${fallback.note} (Local detection mode)`,
+    };
+  }
 }
 
 export async function reanalyzeImageDataUrl(imageDataUrl: string): Promise<{
@@ -865,16 +883,32 @@ export async function reanalyzeImageDataUrl(imageDataUrl: string): Promise<{
     }
   }
 
-  const vision = await analyzeWithVisionApi(imageDataUrl, hasTransparency);
-  return {
-    hasTransparency: vision.hasTransparency,
-    layerMode: vision.layerMode,
-    method: 'vision-ai',
-    templateBounds: vision.templateBounds,
-    suggestedName: vision.suggestedName,
-    slots: vision.slots,
-    note: vision.note,
-  };
+  try {
+    const vision = await analyzeWithVisionApi(imageDataUrl, hasTransparency);
+    return {
+      hasTransparency: vision.hasTransparency,
+      layerMode: vision.layerMode,
+      method: 'vision-ai',
+      templateBounds: vision.templateBounds,
+      suggestedName: vision.suggestedName,
+      slots: vision.slots,
+      note: vision.note,
+    };
+  } catch {
+    const fallback = analyzeImagePixels(img);
+    const snapped =
+      fallback.slots.length > 0 && fallback.method !== 'suggested-grid'
+        ? await snapSlotsToPixelEdges(imageDataUrl, fallback.slots, fallback.hasTransparency)
+        : fallback.slots;
+    return {
+      hasTransparency: fallback.hasTransparency,
+      layerMode: fallback.layerMode,
+      method: fallback.method,
+      templateBounds: fallback.hasTransparency ? detectAlphaOuterBounds(img) : FULL_BOUNDS,
+      slots: snapped,
+      note: `${fallback.note} (Local detection mode)`,
+    };
+  }
 }
 
 // Convert solid color boxes inside the current slots into real transparent cutout holes (outputs PNG!)

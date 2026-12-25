@@ -208,13 +208,13 @@ function resolveTemplateImagePath(ownerId: string, templateId: string, ext: stri
 
 const PROD_CSP = [
   "default-src 'self'",
-  "script-src 'self' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+  "script-src 'self' https://apis.google.com https://accounts.google.com https://www.gstatic.com https://*.firebaseapp.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https://*.googleusercontent.com",
   "media-src 'self' blob: mediastream:",
   "worker-src 'self' blob:",
-  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://accounts.google.com wss://*.firebaseio.com",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.gstatic.com https://*.googleusercontent.com wss://*.firebaseio.com",
   "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
   "object-src 'none'",
   "base-uri 'self'",

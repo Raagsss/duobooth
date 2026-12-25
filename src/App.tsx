@@ -64,7 +64,7 @@ function buildIceConfig(): RTCConfiguration {
 const ICE_CONFIG = buildIceConfig();
 
 export default function App() {
-  const { user, isAdmin, adminChecking, adminError, authBusy, signOutUser } = useAuth();
+  const { user, isAdmin, adminChecking, adminError, authError, authBusy, signOutUser } = useAuth();
   const [view, setView] = useState<ViewMode>('landing');
   const [roomId, setRoomId] = useState<string | null>(null);
   const [isSolo, setIsSolo] = useState(false);
@@ -1309,6 +1309,7 @@ export default function App() {
           isAdmin={isAdmin}
           adminChecking={adminChecking}
           adminError={adminError}
+          authError={authError}
           authBusy={authBusy}
           templates={customTemplates}
           templatesLoading={templatesLoading}

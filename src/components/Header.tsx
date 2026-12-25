@@ -124,7 +124,7 @@ export function Header({
               ) : (
                 <>
                   <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>{isSignedIn ? (adminChecking ? 'Checking…' : 'Account') : 'Admin'}</span>
+                  <span>{isSignedIn ? (adminChecking ? 'Checking…' : 'Account') : 'Sign in'}</span>
                 </>
               )}
             </button>
@@ -189,7 +189,7 @@ export function Header({
                 ) : (
                   <>
                     <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>{isSignedIn ? (adminChecking ? 'Checking…' : 'Account') : 'Admin'}</span>
+                    <span>{isSignedIn ? (adminChecking ? 'Checking…' : 'Account') : 'Sign in'}</span>
                   </>
                 )}
               </button>

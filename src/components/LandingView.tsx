@@ -17,6 +17,7 @@ interface LandingViewProps {
   isAdmin: boolean;
   adminChecking?: boolean;
   adminError: string | null;
+  authError?: string | null;
   authBusy?: boolean;
   templates: CustomTemplate[];
   templatesLoading: boolean;
@@ -38,6 +39,7 @@ export function LandingView({
   isAdmin,
   adminChecking = false,
   adminError,
+  authError = null,
   authBusy = false,
   templates,
   templatesLoading,
@@ -205,14 +207,21 @@ export function LandingView({
                   )}
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={onOpenTemplates}
-                  className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
-                >
-                  <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>Admin template manager</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={onOpenTemplates}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)]"
+                  >
+                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Sign in · Admin</span>
+                  </button>
+                  {authError && (
+                    <span role="alert" className="max-w-[52ch] text-[12px] font-medium text-[#b42318]">
+                      {authError}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
           </div>

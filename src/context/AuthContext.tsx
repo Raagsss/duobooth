@@ -34,7 +34,30 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 const SESSION_ADMIN_KEY = 'duobooth.adminCheck';
+const SESSION_REDIRECT_KEY = 'duobooth.redirectPending';
 const SESSION_ADMIN_TTL_MS = 30 * 60 * 1000; // UI display hint only; real writes are always enforced by Firestore rules
+
+function markRedirectPending(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(SESSION_REDIRECT_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+function consumeRedirectPending(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_REDIRECT_KEY);
+    if (!raw) return false;
+    window.sessionStorage.removeItem(SESSION_REDIRECT_KEY);
+    const ts = Number(raw);
+    return Number.isFinite(ts) && Date.now() - ts < 10 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
 
 function isEmbeddedFrame(): boolean {
   if (typeof window === 'undefined') return false;
@@ -245,12 +268,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
 
+    const wasRedirectPending = consumeRedirectPending();
+
     void getRedirectResult(auth)
       .then(async (res) => {
-        if (!active || !res?.user) return;
-        setUser(res.user);
-        setAuthError(null);
-        await runAdminCheck(res.user, true);
+        if (!active) return;
+        if (res?.user) {
+          setUser(res.user);
+          setAuthError(null);
+          await runAdminCheck(res.user, true);
+          return;
+        }
+        if (wasRedirectPending && !auth.currentUser) {
+          setAuthError(
+            'Your browser blocked the cross-domain sign-in redirect session. Allow popups for this site in your browser address bar, then click Sign in with Google again.'
+          );
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -301,9 +334,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ) {
         if (!isEmbeddedFrame()) {
           try {
+            markRedirectPending();
             await signInWithRedirect(auth, googleProvider);
             return null;
           } catch (redirectErr) {
+            consumeRedirectPending();
             const redirectCode = getErrorCode(redirectErr);
             if (redirectCode === 'auth/unauthorized-domain') {
               setAuthError(getUnauthorizedDomainMessage());

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, CameraOff, ChevronDown, Lock, LogOut, Plus, RefreshCw, Upload, User } from 'lucide-react';
+import { ArrowUpRight, CameraOff, ChevronDown, Lock, Plus, RefreshCw, Upload, User } from 'lucide-react';
 import { FeedbackSection } from './FeedbackSection';
 import {
   getAudienceLabel,
@@ -178,17 +178,6 @@ export function LandingView({
                   <span className="text-[13px] text-[var(--muted)]">
                     Signed in{userEmail ? ` as ${userEmail}` : ''} · Admin
                   </span>
-                  {onSignOut && (
-                    <button
-                      type="button"
-                      disabled={authBusy}
-                      onClick={onSignOut}
-                      className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)] disabled:opacity-50 md:hidden"
-                    >
-                      <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>Sign out</span>
-                    </button>
-                  )}
                 </>
               ) : isSignedIn ? (
                 <div className="flex flex-wrap items-center gap-3">
@@ -208,17 +197,6 @@ export function LandingView({
                     <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
                     <span>{adminError ? 'Check access' : 'Account'}</span>
                   </button>
-                  {onSignOut && (
-                    <button
-                      type="button"
-                      disabled={authBusy}
-                      onClick={onSignOut}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)] disabled:opacity-50 md:hidden"
-                    >
-                      <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>Sign out</span>
-                    </button>
-                  )}
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-3">

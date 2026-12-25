@@ -336,8 +336,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const host = typeof window !== 'undefined' ? window.location.hostname : 'this site';
         setAuthError(
           isEmbeddedFrame()
-            ? `Your browser blocked the sign-in popup (${code}). Allow popups for this site, or open the app in its own tab to sign in.`
-            : `Your browser blocked the sign-in popup (${code}). Click the popup-blocked icon in your address bar to allow popups for "${host}", then click Sign in with Google again.`
+            ? `The sign-in popup couldn't open (${code}). Allow popups for this site, or open the app in its own tab to sign in.`
+            : `The sign-in popup couldn't open (${code}) on "${host}". Refresh the page after allowing popups, disable any ad/popup-blocker extensions for this site, or try an Incognito window.`
         );
       } else if (code === 'auth/unauthorized-domain') {
         setAuthError(getUnauthorizedDomainMessage());

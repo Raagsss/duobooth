@@ -1,4 +1,4 @@
-import { Check, Copy, Lock, PhoneOff } from 'lucide-react';
+import { Check, Copy, PhoneOff } from 'lucide-react';
 import type { ViewMode } from '../types/booth';
 
 interface HeaderProps {
@@ -107,16 +107,6 @@ export function Header({
             >
               FAQ
             </a>
-            {!isAdmin && (
-              <button
-                type="button"
-                onClick={onOpenTemplates}
-                className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
-              >
-                <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>{isSignedIn ? (adminChecking ? 'Checking…' : 'Account') : 'Sign in'}</span>
-              </button>
-            )}
           </nav>
         )}
 
@@ -150,17 +140,7 @@ export function Header({
             </button>
           ) : (
             <div className="flex items-center gap-1.5 sm:gap-2">
-              {!isAdmin && (
-                <button
-                  type="button"
-                  onClick={onOpenTemplates}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1 whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)] active:scale-[0.98] sm:h-10 sm:gap-1.5 sm:px-3 sm:text-[13px] md:hidden"
-                >
-                  <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>{isSignedIn ? (adminChecking ? 'Checking…' : 'Account') : 'Sign in'}</span>
-                </button>
-              )}
-              {isSignedIn && onSignOut && (
+              {isSignedIn && onSignOut ? (
                 <button
                   type="button"
                   onClick={onSignOut}
@@ -168,6 +148,14 @@ export function Header({
                   className="inline-flex h-9 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-3.5 text-[12px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98] sm:h-10 sm:px-5 sm:text-[13px]"
                 >
                   Sign out
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenTemplates}
+                  className="inline-flex h-9 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-3.5 text-[12px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98] sm:h-10 sm:px-5 sm:text-[13px]"
+                >
+                  {isSignedIn && adminChecking ? 'Checking…' : 'Sign in'}
                 </button>
               )}
               <button

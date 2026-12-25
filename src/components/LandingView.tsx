@@ -172,50 +172,38 @@ export function LandingView({
               </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              {isAdmin ? (
-                <>
+            {(isAdmin || isSignedIn || authError) && (
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {isAdmin ? (
                   <span className="text-[13px] text-[var(--muted)]">
                     Signed in{userEmail ? ` as ${userEmail}` : ''} · Admin
                   </span>
-                </>
-              ) : isSignedIn ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-[13px] text-[var(--muted)]">
-                    Signed in{userEmail ? ` as ${userEmail}` : ''} ·{' '}
-                    {adminChecking
-                      ? 'Checking admin access…'
-                      : adminError
-                        ? adminError
-                        : 'Standard access'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onOpenTemplates}
-                    className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[13px] font-medium text-[var(--ink)] underline-offset-4 hover:underline"
-                  >
-                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>{adminError ? 'Check access' : 'Account'}</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={onOpenTemplates}
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)]"
-                  >
-                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>Sign in · Admin</span>
-                  </button>
-                  {authError && (
-                    <span role="alert" className="max-w-[52ch] text-[12px] font-medium text-[#b42318]">
-                      {authError}
+                ) : isSignedIn ? (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-[13px] text-[var(--muted)]">
+                      Signed in{userEmail ? ` as ${userEmail}` : ''} ·{' '}
+                      {adminChecking
+                        ? 'Checking admin access…'
+                        : adminError
+                          ? adminError
+                          : 'Standard access'}
                     </span>
-                  )}
-                </div>
-              )}
-            </div>
+                    <button
+                      type="button"
+                      onClick={onOpenTemplates}
+                      className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[13px] font-medium text-[var(--ink)] underline-offset-4 hover:underline"
+                    >
+                      <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{adminError ? 'Check access' : 'Account'}</span>
+                    </button>
+                  </div>
+                ) : authError ? (
+                  <span role="alert" className="max-w-[52ch] text-[12px] font-medium text-[#b42318]">
+                    {authError}
+                  </span>
+                ) : null}
+              </div>
+            )}
           </div>
 
           <div className="mt-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--border)] pt-6 text-[13px] text-[var(--muted)]">

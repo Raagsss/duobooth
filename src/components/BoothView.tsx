@@ -213,7 +213,7 @@ export function BoothView({
         : 'Waiting for partner';
 
   return (
-    <main className="mx-auto flex w-full max-w-[960px] flex-col items-center gap-5 px-4 py-6 sm:px-6 lg:py-8">
+    <main className="mx-auto flex w-full max-w-[960px] flex-col items-center gap-4 px-4 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:py-6 lg:py-8">
       {/* Quiet Status Row */}
       <div className="flex w-full max-w-[780px] flex-wrap items-center justify-between gap-3 text-[13px] text-[var(--muted)]">
         <div className="flex items-center gap-2.5">
@@ -281,7 +281,7 @@ export function BoothView({
 
       {/* Dominant Darkroom Viewfinder (Single full camera in solo mode, split pair in duo mode) */}
       <div
-        className={`relative w-full overflow-hidden rounded-[16px] bg-[var(--darkroom)] p-2.5 shadow-[0_22px_54px_rgba(17,17,16,0.12)] sm:p-3.5 ${
+        className={`relative w-full overflow-hidden rounded-[14px] bg-[var(--darkroom)] p-2 shadow-[0_22px_54px_rgba(17,17,16,0.12)] sm:rounded-[16px] sm:p-3.5 ${
           isSolo ? 'max-w-[640px]' : 'max-w-[780px]'
         }`}
       >
@@ -510,7 +510,7 @@ export function BoothView({
         </div>
 
         {compatibleTemplates.length > 0 ? (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
             {compatibleTemplates.map((tpl) => {
               const active =
                 studioOptions.layout === 'custom' && studioOptions.customTemplateId === tpl.id;
@@ -530,6 +530,8 @@ export function BoothView({
                   <img
                     src={tpl.imageUrl}
                     alt={tpl.name}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="h-12 w-full rounded-[4px] bg-white object-contain"
                   />

@@ -2,25 +2,164 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Duo Booth</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Duo Booth – Free Online Solo &amp; Duo Photobooth</title>
     <meta
       name="description"
-      content="Minimalist live long-distance duo photobooth. Share a private room link, see each other side-by-side in real time, and snap four synchronized frames into a custom photo strip."
+      content="Take photo strips solo or side-by-side with a friend online. Share a private room link, choose custom frames, and download crisp PNG strips free."
     />
-    <meta property="og:title" content="Duo Booth" />
+    <meta
+      name="keywords"
+      content="online photobooth, duo photobooth, long distance photobooth, virtual photobooth, free photo strip maker, couple photobooth online, custom photo strip templates, solo photobooth"
+    />
+    <meta name="author" content="Duo Booth" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="theme-color" content="#f7f7f5" />
+    <meta name="color-scheme" content="light" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Duo Booth" />
+    <meta name="mobile-web-app-capable" content="yes" />
+
+    <link rel="canonical" href="https://duobooth-psi.vercel.app/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- OpenGraph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Duo Booth" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://duobooth-psi.vercel.app/" />
+    <meta property="og:title" content="Duo Booth – Free Online Solo &amp; Duo Photobooth" />
     <meta
       property="og:description"
-      content="Minimalist live long-distance duo photobooth. Share a private room link, see each other side-by-side in real time, and snap four synchronized frames into a custom photo strip."
+      content="Take photo strips solo or side-by-side with a friend online. Share a private room link, choose custom frames, and download crisp PNG strips free."
     />
-    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://duobooth-psi.vercel.app/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1376" />
+    <meta property="og:image:height" content="768" />
+    <meta
+      property="og:image:alt"
+      content="Two minimalist monochrome photobooth strips resting on a warm off-white paper surface"
+    />
+
+    <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Duo Booth – Free Online Solo &amp; Duo Photobooth" />
+    <meta
+      name="twitter:description"
+      content="Take photo strips solo or side-by-side with a friend online. Share a private room link, choose custom frames, and download crisp PNG strips free."
+    />
+    <meta name="twitter:image" content="https://duobooth-psi.vercel.app/og-image.jpg" />
+    <meta
+      name="twitter:image:alt"
+      content="Two minimalist monochrome photobooth strips resting on a warm off-white paper surface"
+    />
+
+    <!-- Preconnect & core UI fonts (decorative strip stamp fonts load lazily in Studio) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
+    <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <link
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=Dancing+Script:wght@600;700&family=Great+Vibes&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "name": "Duo Booth",
+            "url": "https://duobooth-psi.vercel.app/",
+            "description": "Take photo strips solo or side-by-side with a friend online. Share a private room link, choose custom frames, and download crisp PNG strips free.",
+            "applicationCategory": "PhotographyApplication",
+            "operatingSystem": "All",
+            "browserRequirements": "Requires a modern browser with camera access over HTTPS.",
+            "isAccessibleForFree": true,
+            "image": "https://duobooth-psi.vercel.app/og-image.jpg",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "featureList": [
+              "Solo and real-time side-by-side duo photobooth modes",
+              "Private shareable room links over peer-to-peer video",
+              "Synchronized countdown shutter timer (3s or 5s)",
+              "Custom solo and duo photo strip templates",
+              "Built-in photo filters, grain, paper colors, and custom captions",
+              "High-resolution PNG strip downloads with no signup required"
+            ]
+          },
+          {
+            "@type": "HowTo",
+            "name": "How to take a photo strip online with Duo Booth",
+            "step": [
+              {
+                "@type": "HowToStep",
+                "position": 1,
+                "name": "Create a room",
+                "text": "Start a private booth with a short six-character code, or choose Solo booth and pick any template."
+              },
+              {
+                "@type": "HowToStep",
+                "position": 2,
+                "name": "Invite your partner",
+                "text": "Send the link over text on phone or laptop. Both cameras appear side-by-side live."
+              },
+              {
+                "@type": "HowToStep",
+                "position": 3,
+                "name": "Snap & customize",
+                "text": "One shared countdown snaps both cameras together, then style colors, borders, and captions before downloading."
+              }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Is Duo Booth free to use without creating an account?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. You can shoot solo or open a private duo room, pick any published template, customize your strip, and download high-resolution PNG files without signing up."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I use Duo Booth on mobile phones, laptops, and desktops?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Duo Booth works directly in modern mobile and desktop browsers over HTTPS, including iPhone, Android, Mac, and Windows devices—even when one person is on a phone and the other is on a laptop."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Are my photos or camera video saved on a server?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Live video streams directly between both browsers via peer-to-peer WebRTC. Photo strips are rendered right inside your browser so your finished PNG stays on your device."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I take photos with a long-distance friend or partner?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Tap Create duo room to generate a private invite link, send it to your partner, and wait for both cameras to appear side-by-side. A synchronized countdown snaps both cameras at the same moment."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

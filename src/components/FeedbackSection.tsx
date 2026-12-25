@@ -182,7 +182,7 @@ export function FeedbackSection() {
     <article
       key={key}
       aria-hidden={ariaHidden}
-      className="flex h-[204px] w-[320px] shrink-0 flex-col justify-between rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-5 text-left transition-colors duration-150 hover:border-[var(--border-strong)] sm:w-[356px]"
+      className="flex h-[204px] w-[min(82vw,320px)] shrink-0 flex-col justify-between rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-5 text-left transition-colors duration-150 hover:border-[var(--border-strong)] sm:w-[356px]"
     >
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3">
@@ -212,10 +212,17 @@ export function FeedbackSection() {
   );
 
   return (
-    <section id="feedback" className="border-t border-[var(--border)] py-16 lg:py-20">
-      <div className="mb-10 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+    <section
+      id="feedback"
+      aria-labelledby="feedback-heading"
+      className="border-t border-[var(--border)] py-14 sm:py-16 lg:py-20"
+    >
+      <div className="mb-8 flex flex-col gap-4 sm:mb-10 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="font-display text-[28px] font-semibold tracking-[-0.025em] text-[var(--ink)]">
+          <h2
+            id="feedback-heading"
+            className="font-display text-[26px] font-semibold tracking-[-0.025em] text-[var(--ink)] sm:text-[28px]"
+          >
             User feedback
           </h2>
           <p className="mt-2 text-[15px] text-[var(--muted)]">
@@ -262,7 +269,7 @@ export function FeedbackSection() {
           {[0, 1, 2].map((i) => (
             <div
               key={i}
-              className="h-[204px] w-[320px] shrink-0 animate-pulse rounded-[14px] border border-[var(--border)] bg-[var(--surface-muted)] sm:w-[356px]"
+              className="h-[204px] w-[min(82vw,320px)] shrink-0 animate-pulse rounded-[14px] border border-[var(--border)] bg-[var(--surface-muted)] sm:w-[356px]"
             />
           ))}
         </div>
@@ -301,7 +308,7 @@ export function FeedbackSection() {
         </div>
       ) : (
         <div
-          className="feedback-marquee-viewport feedback-marquee-mask -mx-5 overflow-hidden px-5 py-1 sm:-mx-6 sm:px-6"
+          className="feedback-marquee-viewport feedback-marquee-mask -mx-4 overflow-hidden px-4 py-1 sm:-mx-6 sm:px-6"
           aria-label="Scrolling user feedback"
         >
           <div
@@ -320,12 +327,12 @@ export function FeedbackSection() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="feedback-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-[2px]"
           onClick={(e) => {
             if (e.target === e.currentTarget && !submitting) setModalOpen(false);
           }}
         >
-          <div className="w-full max-w-[460px] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[0_24px_64px_rgba(17,17,16,0.18)]">
+          <div className="my-auto w-full max-w-[460px] rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[0_24px_64px_rgba(17,17,16,0.18)] sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
                 <h3

@@ -1028,6 +1028,23 @@ export async function renderStripToCanvas(
     : Math.min(maxAvailable, options.cutCount);
 
   if (typeof document !== 'undefined' && document.fonts) {
+    if (
+      (options.stampFont === 'serif' ||
+        options.stampFont === 'script' ||
+        options.stampFont === 'hand') &&
+      !document.getElementById('duobooth-stamp-fonts')
+    ) {
+      await new Promise<void>((resolve) => {
+        const link = document.createElement('link');
+        link.id = 'duobooth-stamp-fonts';
+        link.rel = 'stylesheet';
+        link.href =
+          'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Dancing+Script:wght@600;700&family=Great+Vibes&display=swap';
+        link.onload = () => resolve();
+        link.onerror = () => resolve();
+        document.head.appendChild(link);
+      });
+    }
     const loaders: Promise<unknown>[] = [];
     if (options.stampFont === 'serif') {
       loaders.push(document.fonts.load('600 32px "Cormorant Garamond"'));

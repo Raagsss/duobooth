@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, CameraOff, Lock, LogOut, Plus, RefreshCw, Upload, User } from 'lucide-react';
+import { ArrowUpRight, CameraOff, ChevronDown, Lock, LogOut, Plus, RefreshCw, Upload, User } from 'lucide-react';
 import { FeedbackSection } from './FeedbackSection';
 import {
   getAudienceLabel,
@@ -7,6 +7,25 @@ import {
   getTemplateClickLabel,
   type CustomTemplate,
 } from '../types/booth';
+
+const FAQ_ITEMS = [
+  {
+    q: 'Is Duo Booth free to use without creating an account?',
+    a: 'Yes. You can shoot solo or open a private duo room, pick any published template, customize your strip, and download high-resolution PNG files without signing up.',
+  },
+  {
+    q: 'Can I use Duo Booth on mobile phones, laptops, and desktops?',
+    a: 'Yes. Duo Booth works directly in modern mobile and desktop browsers over HTTPS, including iPhone, Android, Mac, and Windows devices—even when one person is on a phone and the other is on a laptop.',
+  },
+  {
+    q: 'Are my photos or camera video saved on a server?',
+    a: 'Live video streams directly between both browsers via peer-to-peer WebRTC. Photo strips are rendered right inside your browser so your finished PNG stays on your device.',
+  },
+  {
+    q: 'How do I take photos with a long-distance friend or partner?',
+    a: 'Tap Create duo room to generate a private invite link, send it to your partner, and wait for both cameras to appear side-by-side. A synchronized countdown snaps both cameras at the same moment.',
+  },
+] as const;
 
 interface LandingViewProps {
   localStream: MediaStream | null;
@@ -81,11 +100,14 @@ export function LandingView({
   };
 
   return (
-    <div className="mx-auto max-w-[1220px] px-5 pb-20 sm:px-6">
+    <main className="mx-auto max-w-[1220px] px-4 pb-[max(3.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-20">
       {/* Split Hero */}
-      <section className="grid grid-cols-1 items-stretch gap-10 pt-10 pb-16 lg:grid-cols-12 lg:gap-14 lg:pt-14 lg:pb-24">
-        <div className="flex flex-col justify-between lg:col-span-7 lg:py-4">
-          <div className="space-y-6">
+      <section
+        aria-label="Start Duo Booth"
+        className="grid grid-cols-1 items-stretch gap-8 pt-7 pb-12 sm:gap-10 sm:pt-10 sm:pb-16 lg:grid-cols-12 lg:gap-12 lg:pt-11 lg:pb-20 xl:gap-14"
+      >
+        <div className="flex flex-col justify-between lg:col-span-7 lg:py-3">
+          <div className="space-y-5 sm:space-y-6">
             <p className="text-[13px] text-[var(--muted)]">
               <span>Live photobooth</span>
               <span className="mx-2" aria-hidden="true">
@@ -94,11 +116,11 @@ export function LandingView({
               <span>No signup or download</span>
             </p>
 
-            <h1 className="font-display max-w-[14ch] text-[clamp(2.5rem,4.6vw,3.9rem)] font-semibold leading-[1.06] tracking-[-0.035em] text-[var(--ink)]">
+            <h1 className="font-display max-w-[14ch] text-[clamp(2.2rem,4.5vw,3.9rem)] font-semibold leading-[1.06] tracking-[-0.035em] text-[var(--ink)]">
               Shoot solo or together.
             </h1>
 
-            <p className="max-w-[46ch] text-[16px] leading-[1.65] text-[var(--muted)]">
+            <p className="max-w-[46ch] text-[15px] leading-[1.65] text-[var(--muted)] sm:text-[16px]">
               Make your own photo strip right now, or open a private room and send the invite link to shoot side-by-side with a friend.
             </p>
 
@@ -237,7 +259,7 @@ export function LandingView({
 
         {/* Right Column: Live 5:7 Portrait Viewfinder */}
         <div className="flex items-stretch justify-center lg:col-span-5 lg:justify-end">
-          <div className="relative aspect-[5/7] w-full max-w-[380px] overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--darkroom)] lg:aspect-auto lg:min-h-[480px] lg:w-full lg:max-w-none">
+          <div className="relative aspect-[5/7] w-full max-w-[340px] overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--darkroom)] sm:max-w-[380px] lg:aspect-auto lg:min-h-[430px] lg:max-h-[540px] lg:w-full lg:max-w-none xl:min-h-[490px] xl:max-h-[600px]">
             <video
               ref={videoRef}
               autoPlay
@@ -291,8 +313,12 @@ export function LandingView({
       </section>
 
       {/* How it works — airy hairline editorial row */}
-      <section id="how-it-works" className="border-t border-[var(--border)] py-16 lg:py-20">
-        <div className="grid grid-cols-1 gap-10 md:grid-cols-3 md:gap-12">
+      <section
+        id="how-it-works"
+        aria-label="How it works"
+        className="border-t border-[var(--border)] py-14 sm:py-16 lg:py-20"
+      >
+        <div className="grid grid-cols-1 gap-8 sm:gap-10 md:grid-cols-3 md:gap-12">
           <div className="space-y-2.5">
             <p className="font-mono-num text-[12px] text-[var(--muted)]">01.</p>
             <h2 className="font-display text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)]">
@@ -326,10 +352,17 @@ export function LandingView({
       </section>
 
       {/* Strip Templates — dynamically populated from uploaded images */}
-      <section id="formats" className="border-t border-[var(--border)] py-16 lg:py-20">
-        <div className="mb-10 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <section
+        id="formats"
+        aria-labelledby="templates-heading"
+        className="border-t border-[var(--border)] py-14 sm:py-16 lg:py-20"
+      >
+        <div className="mb-8 flex flex-col gap-4 sm:mb-10 md:flex-row md:items-end md:justify-between">
           <div>
-            <h2 className="font-display text-[28px] font-semibold tracking-[-0.025em] text-[var(--ink)]">
+            <h2
+              id="templates-heading"
+              className="font-display text-[26px] font-semibold tracking-[-0.025em] text-[var(--ink)] sm:text-[28px]"
+            >
               Templates
             </h2>
             <p className="mt-2 text-[15px] text-[var(--muted)]">
@@ -459,7 +492,7 @@ export function LandingView({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-7 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:gap-8">
             {filteredTemplates.map((tpl) => {
               const aud = getTemplateAudience(tpl);
               return (
@@ -467,12 +500,14 @@ export function LandingView({
                   key={tpl.id}
                   type="button"
                   onClick={() => onStartWithTemplate(tpl)}
-                  className="group flex cursor-pointer flex-col gap-4 text-left focus-visible:rounded-[14px]"
+                  className="group flex cursor-pointer flex-col gap-3.5 text-left focus-visible:rounded-[14px] sm:gap-4"
                 >
-                  <div className="relative flex h-[280px] w-full items-center justify-center rounded-[14px] border border-transparent bg-[var(--surface-muted)] p-5 transition-colors duration-150 group-hover:border-[var(--border-strong)] group-hover:bg-[var(--surface)]">
+                  <div className="relative flex h-[250px] w-full items-center justify-center rounded-[14px] border border-transparent bg-[var(--surface-muted)] p-4 transition-colors duration-150 group-hover:border-[var(--border-strong)] group-hover:bg-[var(--surface)] sm:h-[280px] sm:p-5">
                     <img
                       src={tpl.imageUrl}
-                      alt={tpl.name}
+                      alt={`${tpl.name} — ${getAudienceLabel(aud)} photo strip template`}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="h-full w-auto max-w-full rounded-[4px] object-contain shadow-[0_10px_24px_rgba(17,17,16,0.12)] transition-transform duration-200 group-hover:-translate-y-1"
                     />
@@ -530,20 +565,58 @@ export function LandingView({
       {/* Infinite-scrolling User Feedback */}
       <FeedbackSection />
 
+      {/* FAQ — matches FAQPage structured data for rich search snippets */}
+      <section
+        id="faq"
+        aria-labelledby="faq-heading"
+        className="border-t border-[var(--border)] py-14 sm:py-16 lg:py-20"
+      >
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
+          <div className="lg:col-span-4">
+            <h2
+              id="faq-heading"
+              className="font-display text-[26px] font-semibold tracking-[-0.025em] text-[var(--ink)] sm:text-[28px]"
+            >
+              Frequently asked questions
+            </h2>
+            <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted)]">
+              Quick answers about shooting solo, inviting friends, privacy, and devices.
+            </p>
+          </div>
+          <div className="divide-y divide-[var(--border)] border-y border-[var(--border)] lg:col-span-8">
+            {FAQ_ITEMS.map((item) => (
+              <details key={item.q} className="group py-4 sm:py-5">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-left text-[15px] font-medium text-[var(--ink)] [&::-webkit-details-marker]:hidden">
+                  <span>{item.q}</span>
+                  <ChevronDown
+                    className="h-4 w-4 shrink-0 text-[var(--muted)] transition-transform duration-150 group-open:rotate-180"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </summary>
+                <p className="mt-2.5 max-w-[65ch] text-[14px] leading-[1.65] text-[var(--muted)]">
+                  {item.a}
+                </p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* Quiet Privacy Footer */}
       <footer
         id="privacy"
         className="flex flex-col gap-2 border-t border-[var(--border)] pt-8 text-[13px] text-[var(--muted)] sm:flex-row sm:items-center sm:justify-between"
       >
         <p className="font-display font-medium text-[var(--ink)]">Duo Booth</p>
-        <p>
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span>Direct peer-to-peer video</span>
-          <span className="mx-2" aria-hidden="true">·</span>
+          <span aria-hidden="true">·</span>
           <span>No account required</span>
-          <span className="mx-2" aria-hidden="true">·</span>
+          <span aria-hidden="true">·</span>
           <span>Photos stay in your browser</span>
         </p>
       </footer>
-    </div>
+    </main>
   );
 }

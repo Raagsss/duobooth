@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Unsubscribe } from 'firebase/firestore';
 import { BoothView } from './components/BoothView';
 import { Header } from './components/Header';
 import { LandingView } from './components/LandingView';
 import { StudioView } from './components/StudioView';
-import { TemplateManagerModal } from './components/TemplateManagerModal';
 import { useAuth } from './context/AuthContext';
+
+const TemplateManagerModal = lazy(() =>
+  import('./components/TemplateManagerModal').then((m) => ({
+    default: m.TemplateManagerModal,
+  }))
+);
 import {
   RoomFullError,
   buildShootId,
@@ -171,6 +176,24 @@ export default function App() {
   useEffect(() => {
     roomIdRef.current = roomId;
   }, [roomId]);
+
+  // Keep canonical & og:url aligned with the active deployment origin (Vercel, preview, custom domain)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = canonicalUrl;
+
+    const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (ogUrl) {
+      ogUrl.content = canonicalUrl;
+    }
+  }, []);
 
   const localOnLeft = useMemo(
     () => (role === 'host' && !swapped) || (role === 'guest' && swapped),
@@ -1278,7 +1301,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)]">
+    <div className="min-h-[100dvh] bg-[var(--bg)] text-[var(--ink)]">
       <Header
         view={view}
         roomId={roomId}
@@ -1386,21 +1409,25 @@ export default function App() {
         />
       )}
 
-      <TemplateManagerModal
-        open={templateManagerOpen}
-        ownerId={templateOwnerId}
-        templates={customTemplates}
-        loading={templatesLoading}
-        studioOptions={studioOptions}
-        localFrames={localFrames}
-        partnerFrames={partnerFrames}
-        localOnLeft={localOnLeft}
-        canApplyToStudio={view === 'studio' || view === 'booth'}
-        onClose={() => setTemplateManagerOpen(false)}
-        onChangeOwnerId={handleChangeTemplateOwnerId}
-        onTemplatesChanged={fetchCustomTemplates}
-        onSelectTemplate={handleSelectCustomTemplate}
-      />
+      {templateManagerOpen && (
+        <Suspense fallback={null}>
+          <TemplateManagerModal
+            open={templateManagerOpen}
+            ownerId={templateOwnerId}
+            templates={customTemplates}
+            loading={templatesLoading}
+            studioOptions={studioOptions}
+            localFrames={localFrames}
+            partnerFrames={partnerFrames}
+            localOnLeft={localOnLeft}
+            canApplyToStudio={view === 'studio' || view === 'booth'}
+            onClose={() => setTemplateManagerOpen(false)}
+            onChangeOwnerId={handleChangeTemplateOwnerId}
+            onTemplatesChanged={fetchCustomTemplates}
+            onSelectTemplate={handleSelectCustomTemplate}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

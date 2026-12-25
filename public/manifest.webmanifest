@@ -1,0 +1,17 @@
+{
+  "name": "Duo Booth – Solo & Duo Online Photobooth",
+  "short_name": "Duo Booth",
+  "description": "Free online solo and side-by-side duo photobooth with private rooms, custom frames, and instant PNG downloads.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f7f5",
+  "theme_color": "#f7f7f5",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

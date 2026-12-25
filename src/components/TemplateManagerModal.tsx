@@ -932,9 +932,9 @@ export function TemplateManagerModal({
     >
       {/* Top Bar */}
       <div className="sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-[1260px] flex-wrap items-center justify-between gap-4 px-6 py-4">
+        <div className="mx-auto flex max-w-[1260px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4">
           <div className="flex items-baseline gap-3">
-            <h2 className="font-display text-[20px] font-semibold tracking-[-0.025em] text-[var(--ink)]">
+            <h2 className="font-display text-[18px] font-semibold tracking-[-0.025em] text-[var(--ink)] sm:text-[20px]">
               Template Converter
             </h2>
             <span className="hidden text-[13px] text-[var(--muted)] md:inline">
@@ -942,7 +942,7 @@ export function TemplateManagerModal({
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <div className="flex items-center gap-2">
               <label
                 htmlFor="tpl-owner-id"
@@ -1004,7 +1004,7 @@ export function TemplateManagerModal({
         </div>
       </div>
 
-      <div className="mx-auto grid max-w-[1260px] grid-cols-1 gap-8 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_390px]">
+      <div className="mx-auto grid max-w-[1260px] grid-cols-1 gap-6 px-4 pt-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:gap-8 sm:px-6 sm:py-8 lg:grid-cols-[minmax(0,1fr)_390px]">
         {/* Left: Upload / Visual Slot Editor / Live Preview */}
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1086,7 +1086,7 @@ export function TemplateManagerModal({
             }}
             onDragLeave={() => setDropActive(false)}
             onDrop={handleDrop}
-            className={`relative flex min-h-[540px] items-center justify-center rounded-[16px] border p-6 transition-colors duration-150 ${
+            className={`relative flex min-h-[300px] items-center justify-center rounded-[16px] border p-3 transition-colors duration-150 sm:min-h-[520px] sm:p-6 ${
               dropActive
                 ? 'border-[var(--ink)] bg-[var(--surface)]'
                 : 'border-[var(--border)] bg-[var(--surface-muted)]'
@@ -1685,6 +1685,8 @@ export function TemplateManagerModal({
                       <img
                         src={tpl.imageUrl}
                         alt={tpl.name}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="h-14 w-10 shrink-0 rounded-[4px] border border-[var(--border)] bg-white object-contain"
                       />

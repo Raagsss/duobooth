@@ -66,7 +66,7 @@ function SegmentedRow<T extends string | number>({
             type="button"
             onClick={() => onChange(item.id)}
             aria-pressed={active}
-            className={`h-9 cursor-pointer whitespace-nowrap rounded-[7px] px-1 text-[12px] font-medium transition-colors duration-150 ${
+            className={`h-10 cursor-pointer whitespace-nowrap rounded-[7px] px-1 text-[12px] font-medium transition-colors duration-150 sm:h-9 ${
               active
                 ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                 : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -169,14 +169,14 @@ export function StudioView({
   const activePalette = FRAME_PALETTES[options.frame];
 
   return (
-    <main className="mx-auto max-w-[1220px] px-5 py-6 sm:px-6 lg:py-8">
-      <div className="grid grid-cols-1 items-start gap-7 lg:grid-cols-[minmax(0,1fr)_408px] lg:gap-10">
+    <main className="mx-auto max-w-[1220px] px-4 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:py-8">
+      <div className="grid grid-cols-1 items-start gap-6 sm:gap-7 lg:grid-cols-[minmax(0,1fr)_408px] lg:gap-10">
         {/* Left: Sticky Gallery Mat Strip Preview + Quick Bar */}
-        <div className="flex flex-col gap-3 lg:sticky lg:top-[88px]">
-          <div className="flex min-h-[420px] items-center justify-center rounded-[16px] border border-[var(--border)] bg-[var(--surface-muted)] px-5 py-8 sm:min-h-[520px] sm:py-10">
+        <div className="flex flex-col gap-3 lg:sticky lg:top-[84px]">
+          <div className="flex min-h-[280px] items-center justify-center rounded-[16px] border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-6 sm:min-h-[420px] sm:px-5 sm:py-9 lg:min-h-[500px] lg:py-10">
             <canvas
               ref={canvasRef}
-              className="h-auto max-h-[72vh] w-auto max-w-full shadow-[0_20px_48px_rgba(17,17,16,0.14)]"
+              className="h-auto max-h-[54dvh] w-auto max-w-full shadow-[0_20px_48px_rgba(17,17,16,0.14)] sm:max-h-[64dvh] lg:max-h-[72dvh]"
             />
           </div>
 
@@ -238,9 +238,9 @@ export function StudioView({
         </div>
 
         {/* Right: Focused 3-Tab Inspector with Pinned Download Footer */}
-        <aside className="flex flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--surface)] lg:sticky lg:top-[88px] lg:max-h-[calc(100vh-120px)]">
+        <aside className="flex flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--surface)] lg:sticky lg:top-[84px] lg:max-h-[calc(100dvh-112px)]">
           {/* Inspector Header + Primary Tabs */}
-          <div className="shrink-0 space-y-4 border-b border-[var(--border)] p-5 pb-4">
+          <div className="shrink-0 space-y-4 border-b border-[var(--border)] p-4 pb-3.5 sm:p-5 sm:pb-4">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-display text-[20px] font-semibold tracking-[-0.025em] text-[var(--ink)]">
                 Customize strip
@@ -271,7 +271,7 @@ export function StudioView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`h-9 cursor-pointer whitespace-nowrap rounded-[7px] text-[13px] font-medium transition-colors duration-150 ${
+                    className={`h-10 cursor-pointer whitespace-nowrap rounded-[7px] text-[13px] font-medium transition-colors duration-150 sm:h-9 ${
                       active
                         ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                         : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -326,6 +326,8 @@ export function StudioView({
                             <img
                               src={tpl.imageUrl}
                               alt={tpl.name}
+                              loading="lazy"
+                              decoding="async"
                               referrerPolicy="no-referrer"
                               className="h-[72px] w-full rounded-[4px] bg-white object-contain"
                             />

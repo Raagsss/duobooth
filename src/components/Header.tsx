@@ -41,12 +41,12 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-16 max-w-[1220px] items-center justify-between gap-6 px-5 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-[1220px] items-center justify-between gap-2.5 px-4 sm:h-16 sm:gap-6 sm:px-6">
         {/* Zone 1: Single-element brand wordmark */}
         <button
           type="button"
           onClick={onGoHome}
-          className="font-display cursor-pointer whitespace-nowrap shrink-0 text-[17px] font-semibold tracking-[-0.03em] text-[var(--ink)] transition-opacity duration-150 hover:opacity-75"
+          className="font-display cursor-pointer whitespace-nowrap shrink-0 text-[16px] font-semibold tracking-[-0.03em] text-[var(--ink)] transition-opacity duration-150 hover:opacity-75 sm:text-[17px]"
         >
           Duo Booth
         </button>
@@ -61,14 +61,14 @@ export function Header({
             <span className="text-[var(--ink)]">Solo</span>
           </div>
         ) : isInRoom ? (
-          <div className="hidden sm:flex items-center gap-2.5 text-[13px] text-[var(--muted)] whitespace-nowrap shrink-0">
+          <div className="hidden sm:flex items-center gap-2 text-[13px] text-[var(--muted)] whitespace-nowrap shrink-0 md:gap-2.5">
             <span className={view === 'booth' ? 'font-medium text-[var(--ink)]' : ''}>Booth</span>
             <span aria-hidden="true">/</span>
             <span className={view === 'studio' ? 'font-medium text-[var(--ink)]' : ''}>Studio</span>
             <span aria-hidden="true" className="mx-0.5 text-[var(--border-strong)]">·</span>
             <span className="font-mono-num text-[var(--ink)]">Room {roomId}</span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="hidden md:inline">·</span>
+            <span className="hidden items-center gap-1.5 md:inline-flex">
               {partnerConnected && (
                 <span
                   aria-hidden="true"
@@ -81,7 +81,7 @@ export function Header({
         ) : (
           <nav
             aria-label="Primary"
-            className="hidden md:flex items-center gap-7 text-[14px] text-[var(--muted)]"
+            className="hidden md:flex items-center gap-4 text-[14px] text-[var(--muted)] lg:gap-7"
           >
             <a
               href="#how-it-works"
@@ -102,10 +102,10 @@ export function Header({
               Reviews
             </a>
             <a
-              href="#privacy"
-              className="whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
+              href="#faq"
+              className="hidden whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4 lg:inline"
             >
-              Privacy
+              FAQ
             </a>
             <button
               type="button"
@@ -148,7 +148,7 @@ export function Header({
             <button
               type="button"
               onClick={onGoHome}
-              className="inline-flex h-10 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] active:scale-[0.98]"
+              className="inline-flex h-9 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] active:scale-[0.98] sm:h-10 sm:px-4"
             >
               Exit solo
             </button>
@@ -156,7 +156,7 @@ export function Header({
             <button
               type="button"
               onClick={onDisconnectRoom}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[#b42318] hover:bg-[#fef2f2] hover:text-[#b42318] active:scale-[0.98]"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[#b42318] hover:bg-[#fef2f2] hover:text-[#b42318] active:scale-[0.98] sm:h-10 sm:px-4"
             >
               <PhoneOff className="h-3.5 w-3.5" strokeWidth={1.85} />
               <span>Disconnect</span>
@@ -165,20 +165,20 @@ export function Header({
             <button
               type="button"
               onClick={onCopyLink}
-              className="inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-4 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-3.5 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98] sm:h-10 sm:gap-2 sm:px-4"
             >
               {copied ? <Check className="h-3.5 w-3.5" strokeWidth={2} /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
               <span>{copied ? 'Link copied' : 'Invite partner'}</span>
             </button>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={onOpenTemplates}
                 className={
                   isAdmin
-                    ? 'inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--ink)] hover:text-white active:scale-[0.98] md:hidden'
-                    : 'inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)] active:scale-[0.98] md:hidden'
+                    ? 'inline-flex h-9 cursor-pointer items-center gap-1 whitespace-nowrap shrink-0 rounded-full border border-[var(--ink)]/30 bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] hover:bg-[var(--ink)] hover:text-white active:scale-[0.98] sm:h-10 sm:gap-1.5 sm:px-3.5 sm:text-[13px] md:hidden'
+                    : 'inline-flex h-9 cursor-pointer items-center gap-1 whitespace-nowrap shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--ink)] hover:text-[var(--ink)] active:scale-[0.98] sm:h-10 sm:gap-1.5 sm:px-3 sm:text-[13px] md:hidden'
                 }
               >
                 {isAdmin ? (
@@ -196,7 +196,7 @@ export function Header({
               <button
                 type="button"
                 onClick={onCreateRoom}
-                className="inline-flex h-10 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-5 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
+                className="inline-flex h-9 cursor-pointer items-center whitespace-nowrap shrink-0 rounded-full bg-[var(--ink)] px-3.5 text-[12px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98] sm:h-10 sm:px-5 sm:text-[13px]"
               >
                 Start booth
               </button>

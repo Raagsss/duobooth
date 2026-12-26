@@ -78,7 +78,9 @@ export function captureMirroredSoloFrame(video: HTMLVideoElement | null): string
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('Failed to decode photo frame'));
     img.src = src;
@@ -1035,13 +1037,18 @@ export async function renderStripToCanvas(
       !document.getElementById('duobooth-stamp-fonts')
     ) {
       await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 2500);
+        const done = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
         const link = document.createElement('link');
         link.id = 'duobooth-stamp-fonts';
         link.rel = 'stylesheet';
         link.href =
           'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Dancing+Script:wght@600;700&family=Great+Vibes&display=swap';
-        link.onload = () => resolve();
-        link.onerror = () => resolve();
+        link.onload = done;
+        link.onerror = done;
         document.head.appendChild(link);
       });
     }

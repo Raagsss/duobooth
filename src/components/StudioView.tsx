@@ -7,6 +7,7 @@ import {
   Download,
   RotateCcw,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   ACCENT_OPTIONS,
@@ -96,8 +97,13 @@ export function StudioView({
 }: StudioViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [dimensions, setDimensions] = useState<{ w: number; h: number } | null>(null);
+  const [rendering, setRendering] = useState(true);
   const [activeTab, setActiveTab] = useState<StudioTab>('template');
   const [copiedImage, setCopiedImage] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [savePreviewUrl, setSavePreviewUrl] = useState<string | null>(null);
 
   const compatibleTemplates = useMemo(
     () => customTemplates.filter((tpl) => isTemplateCompatible(tpl, isSolo)),
@@ -116,6 +122,8 @@ export function StudioView({
     const canvas = canvasRef.current;
     if (!canvas) return;
     let active = true;
+    setRendering(true);
+    setDownloadError(null);
     renderStripToCanvas(
       canvas,
       localFrames,
@@ -131,33 +139,125 @@ export function StudioView({
         }
       })
       .catch((err) => {
-        if (active) console.error('Strip render error:', err);
+        if (active) {
+          console.error('Strip render error:', err);
+          setDownloadError('Could not render your strip. Try switching templates or retaking.');
+        }
+      })
+      .finally(() => {
+        if (active) setRendering(false);
       });
     return () => {
       active = false;
     };
   }, [localFrames, partnerFrames, localOnLeft, options, activeCustomTemplate, isSolo]);
 
-  const handleDownload = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+  useEffect(() => {
+    return () => {
+      if (savePreviewUrl && savePreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(savePreviewUrl);
+      }
+    };
+  }, [savePreviewUrl]);
+
+  const exportCanvasBlob = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
+    new Promise((resolve, reject) => {
+      try {
+        canvas.toBlob((blob) => resolve(blob), 'image/png');
+      } catch (err) {
+        reject(err);
+      }
+    });
+
+  const getExportFilename = () => {
+    const raw = `${isSolo ? 'solo' : 'duo'}-booth-${options.layout}-${roomId || 'strip'}`;
+    return `${raw.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
+  };
+
+  const triggerBlobDownload = (url: string, filename: string) => {
     const link = document.createElement('a');
-    link.download = `${isSolo ? 'solo' : 'duo'}-booth-${options.layout}-${roomId || 'strip'}.png`;
-    link.href = canvas.toDataURL('image/png');
+    link.href = url;
+    link.download = filename;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleDownload = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || downloading) return;
+    if (canvas.width === 0 || canvas.height === 0) {
+      setDownloadError('Your strip is still rendering. Wait a second and try again.');
+      return;
+    }
+
+    setDownloading(true);
+    setDownloadError(null);
+    const filename = getExportFilename();
+
+    try {
+      let blob: Blob | null = null;
+      if (typeof canvas.toBlob === 'function') {
+        blob = await exportCanvasBlob(canvas);
+      }
+
+      if (blob) {
+        const objectUrl = URL.createObjectURL(blob);
+        triggerBlobDownload(objectUrl, filename);
+        window.setTimeout(() => {
+          URL.revokeObjectURL(objectUrl);
+        }, 15_000);
+      } else {
+        const dataUrl = canvas.toDataURL('image/png');
+        triggerBlobDownload(dataUrl, filename);
+      }
+
+      setDownloaded(true);
+      window.setTimeout(() => setDownloaded(false), 2200);
+    } catch (err) {
+      const message =
+        err instanceof Error && err.name === 'SecurityError'
+          ? 'This template image blocked direct export. Try Copy image or right-click the preview to save.'
+          : 'Download failed in this browser. Tap "Open image to save" below and save it directly.';
+      setDownloadError(message);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleOpenSavePreview = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+    try {
+      const blob = typeof canvas.toBlob === 'function' ? await exportCanvasBlob(canvas) : null;
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        setSavePreviewUrl((prev) => {
+          if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+          return url;
+        });
+      } else {
+        setSavePreviewUrl(canvas.toDataURL('image/png'));
+      }
+    } catch {
+      setDownloadError('Could not generate a saveable image. Right-click the strip preview to save.');
+    }
   };
 
   const handleCopyImage = async () => {
     const canvas = canvasRef.current;
     if (!canvas || typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) return;
     try {
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      const blob = await exportCanvasBlob(canvas);
       if (!blob) return;
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       setCopiedImage(true);
-      setTimeout(() => setCopiedImage(false), 1800);
+      setDownloadError(null);
+      window.setTimeout(() => setCopiedImage(false), 1800);
     } catch {
-      // Silently ignore clipboard permissions denial
+      setDownloadError('Copy is blocked in this browser. Use Download PNG or Open image to save.');
     }
   };
 
@@ -555,21 +655,41 @@ export function StudioView({
           </div>
 
           {/* Always-Visible Pinned Export Actions */}
-          <div className="shrink-0 space-y-2.5 border-t border-[var(--border)] bg-[var(--surface)] p-5">
+          <div className="shrink-0 space-y-2.5 border-t border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={handleDownload}
-                className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--ink)] px-5 text-[14px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98]"
+                onClick={() => {
+                  void handleDownload();
+                }}
+                disabled={downloading || (rendering && !dimensions)}
+                className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--ink)] px-5 text-[14px] font-medium text-white transition-opacity duration-150 hover:opacity-88 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                <Download className="h-4 w-4" strokeWidth={1.75} />
-                <span>Download PNG</span>
+                {downloaded ? (
+                  <>
+                    <Check className="h-4 w-4" strokeWidth={2} />
+                    <span>Saved PNG</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4 w-4" strokeWidth={1.75} />
+                    <span>
+                      {downloading
+                        ? 'Saving…'
+                        : rendering && !dimensions
+                          ? 'Preparing…'
+                          : 'Download PNG'}
+                    </span>
+                  </>
+                )}
               </button>
 
               {canCopyImage && (
                 <button
                   type="button"
-                  onClick={handleCopyImage}
+                  onClick={() => {
+                    void handleCopyImage();
+                  }}
                   aria-label={copiedImage ? 'Image copied' : 'Copy image'}
                   title={copiedImage ? 'Copied to clipboard' : 'Copy image to clipboard'}
                   className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] transition-colors duration-150 hover:border-[var(--ink)] active:scale-[0.98]"
@@ -583,6 +703,21 @@ export function StudioView({
               )}
             </div>
 
+            {downloadError && (
+              <div role="alert" className="space-y-1.5 text-[12px] text-[#a3261a]">
+                <p>{downloadError}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleOpenSavePreview();
+                  }}
+                  className="cursor-pointer font-medium text-[var(--ink)] underline underline-offset-4"
+                >
+                  Open image to save
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-3 pt-0.5">
               <button
                 type="button"
@@ -593,17 +728,70 @@ export function StudioView({
                 <span>Shoot again</span>
               </button>
 
-              <button
-                type="button"
-                onClick={onLeaveRoom}
-                className="cursor-pointer whitespace-nowrap text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
-              >
-                {isSolo ? 'Exit solo' : 'Leave room'}
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleOpenSavePreview();
+                  }}
+                  disabled={!dimensions}
+                  className="cursor-pointer whitespace-nowrap text-[12px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4 disabled:opacity-40"
+                >
+                  Save preview
+                </button>
+                <button
+                  type="button"
+                  onClick={onLeaveRoom}
+                  className="cursor-pointer whitespace-nowrap text-[13px] text-[var(--muted)] transition-colors duration-150 hover:text-[var(--ink)] hover:underline underline-offset-4"
+                >
+                  {isSolo ? 'Exit solo' : 'Leave room'}
+                </button>
+              </div>
             </div>
           </div>
         </aside>
       </div>
+
+      {/* Fallback Save Modal for mobile/in-app/sandboxed browsers */}
+      {savePreviewUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save photo strip image"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSavePreviewUrl(null);
+          }}
+        >
+          <div className="flex max-h-[92dvh] w-full max-w-[460px] flex-col gap-4 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[0_24px_64px_rgba(17,17,16,0.28)] sm:p-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-[17px] font-semibold text-[var(--ink)]">
+                  Save your strip
+                </h3>
+                <p className="text-[12px] text-[var(--muted)]">
+                  Right-click (or long-press on phone) and choose Save Image.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close save preview"
+                onClick={() => setSavePreviewUrl(null)}
+                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] text-[var(--muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" strokeWidth={1.85} />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-[12px] bg-[var(--surface-muted)] p-3">
+              <img
+                src={savePreviewUrl}
+                alt="Rendered photo strip ready to save"
+                className="h-auto max-h-[68dvh] w-auto max-w-full rounded-[4px] shadow-[0_12px_32px_rgba(17,17,16,0.16)]"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
